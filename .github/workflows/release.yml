@@ -81,6 +81,7 @@ jobs:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: . ci/release-1.sh
     - name: '2'
+      if: ${{ inputs.mac != 'macos-26-intel' }}
       run: . ci/release-2.sh
     - name: '3'
       run: . ci/release-3.sh
