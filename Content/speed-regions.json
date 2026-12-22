@@ -1,7 +1,7 @@
 {
   "version": "2026-12-22",
   "regions": [
-    {"code": "CA", "dir": "d1", "names": {"zh-Hans": "加拿大", "en": "Canada"},
+    {"code": "CA", "dir": "d1", "names": {"zh-Hans": "加拿大", "en": "Canada", "fr": "Canada"},
      "boxes": [[41, -83, 42, -82],
                [42, -84, 43, -78],
                [43, -83, 44, -64],
@@ -34,7 +34,7 @@
                [71, -126, 72, -79],
                [72, -86, 73, -77],
                [73, -120, 83, -61]]},
-    {"code": "US", "dir": "d2", "names": {"zh-Hans": "美国", "en": "United States"},
+    {"code": "US", "dir": "d2", "names": {"zh-Hans": "美国", "en": "United States", "fr": "États-Unis"},
      "boxes": [[18, -161, 23, -154],
                [24, -83, 25, -80],
                [25, -98, 26, -80],
