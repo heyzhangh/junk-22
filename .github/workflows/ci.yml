@@ -185,10 +185,11 @@ jobs:
       run: . ci/build-13.sh
     - name: '14'
       if: ${{ inputs.screenshots }}
-      timeout-minutes: 45
+      timeout-minutes: 90
       env:
         SIM_MODEL: ${{ inputs.screenshot_device || 'Pro' }}
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
+        SHOT_WAIT: ${{ inputs.mac == 'macos-26-intel' && '15' || '0' }}
         SHOT_SET: ${{ inputs.store_shots && 'store' || 'all' }}
         TEXT_SIZE: ${{ inputs.text_size == 'AX5' && 'accessibility-extra-extra-extra-large' || '' }}
       run: . ci/build-14.sh
@@ -245,10 +246,11 @@ jobs:
       run: . ci/old-ios-5.sh
     - name: '6'
       if: ${{ !cancelled() && env.UDID != '' }}
-      timeout-minutes: 40
+      timeout-minutes: 60
       env:
         SIM_UDID: ${{ env.UDID }}
         SHOT_SET: legacy
+        SHOT_WAIT: ${{ inputs.mac == 'macos-26-intel' && '15' || '0' }}
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
       run: . ci/old-ios-6.sh
     - name: '7'
