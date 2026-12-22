@@ -70,7 +70,9 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
     - name: Unpack
       shell: bash
       env:
@@ -93,7 +95,9 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
     - name: Unpack
       shell: bash
       env:
@@ -196,7 +200,9 @@ jobs:
       matrix:
         ios: ${{ fromJSON(inputs.old_ios == 'all' && '["18","17.5"]' || format('["{0}"]', inputs.old_ios)) }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
     - name: Unpack
       shell: bash
       env:

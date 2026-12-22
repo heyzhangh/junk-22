@@ -15,11 +15,14 @@
   3. 上一版的块也带上：手机上的旧清单最多用 7 天，指向的块还得在
   4. 用 wrangler 一次换掉全部文件。中途失败时线上还是旧的
      部署后再查一次：它必须没有代码（has_modules 是 false），否则请求会计费
-  5. 像 App 一样从公开地址拿清单和几个块对一遍；没有的文件要回 404
-  6. 发一批乱编路径、带查询串、POST 的请求，印出起止时间：拿去查用量，这些不该算进 Worker 调用次数
+  5. 地区名单（Content/speed-regions.json）包上校验码，作为 regions.json 一起发。App 按它决定在哪里显示限速、去哪个目录下载，
+     加国家不用发新版。名单里的每个地区都要有数据；改了内容，version 也要变大。
+     d1、d2 的位置和格式不变：1.0 以前的 App 不看名单，照旧直接读
+  6. 像 App 一样从公开地址拿清单和几个块对一遍；没有的文件要回 404
+  7. 发一批乱编路径、带查询串、POST 的请求，印出起止时间：拿去查用量，这些不该算进 Worker 调用次数
 任何一步不对就以非 0 退出。
 """
-import argparse, concurrent.futures, hashlib, json, os, random, shutil, socket, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
 HOST = 'tiles.mrhao.cc'     # 换地址时 project.yml 的 DS_SPEED_LIMIT_HOST 一起改
 NAME = 'roadlark-tiles'     # 账号里还有别的 Worker，名字不能重
@@ -34,18 +37,21 @@ REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 EXTRAS = {'Support/review-demo.drivescore': 'roadlark-demo.drivescore'}
 
 # 块的目录带版本号，内容不会变；清单每月换
-HEADERS = '''/d1-*
+def headers(regions):
+    each = ''.join(f'''/{r}-*
   Cache-Control: public, max-age=31536000, immutable
-/d2-*
-  Cache-Control: public, max-age=31536000, immutable
-/d1/*
+/{r}/*
   Cache-Control: public, max-age=300
-/d2/*
+''' for r in regions)
+    return each + '''/regions.json
   Cache-Control: public, max-age=300
 /roadlark-demo.drivescore
   Content-Disposition: attachment; filename="roadlark-demo.drivescore"
   Cache-Control: no-cache
 '''
+
+LIST = 'Content/speed-regions.json'
+LEVEL = 1      # 名单里地区的写法，和 App 的 SpeedLimitRegions.level 一致
 
 STEP = 'start'
 
@@ -145,6 +151,39 @@ def check_name(session, token):
     return True
 
 
+def read_list(raw):
+    """检查地区名单，规则和 App 的 SpeedLimitRegions 一致：有一处不对，App 会整份不用"""
+    text = lambda s, n: isinstance(s, str) and 0 < len(s) <= n
+    try:
+        doc = json.loads(raw)
+        rs = doc['regions']
+        ok = text(doc['version'], 32) and 0 < len(rs) <= 300 and len(raw) <= 200_000
+        for r in rs:
+            ok = ok and r.get('level', 1) <= LEVEL and re.fullmatch('[A-Z]{2}', r['code']) and re.fullmatch('[a-z0-9-]{1,20}', r['dir'])
+            ok = ok and 'en' in r['names'] and all(text(n, 60) for n in r['names'].values()) and 0 < len(r['boxes']) <= 500
+            for s, w, n, e in r['boxes']:
+                ok = ok and -90 <= s < n <= 90 and -180 <= w < e <= 180
+            ok = ok and 0 <= r.get('margin', 0.2) <= 1
+            ok = ok and len(r.get('credits', [])) <= 8 and all(text(c, 300) for c in r.get('credits', []))
+        ok = ok and all(len({r[k] for r in rs}) == len(rs) for k in ('code', 'dir'))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        raise Stop('地区名单不合格')
+    return doc
+
+
+def seal(raw, live):
+    """名单正文 → regions.json。live 是线上现在的 regions.json：内容变了，版本号必须更大，否则 App 不会换"""
+    doc = read_list(raw)
+    if live:
+        now = json.loads(live)['payload']
+        old = json.loads(now)['version']
+        if now != raw and not doc['version'] > old:
+            raise Stop(f'地区名单改了，version 要比线上的 {old} 大')
+    return json.dumps({'format': 'r1', 'sha256': hashlib.sha256(raw.encode()).hexdigest(), 'payload': raw}).encode()
+
+
 def write(root, key, data):
     path = os.path.join(root, key)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -191,9 +230,12 @@ def build(session, source, region, live, root, log):
     return raw
 
 
-def finish(root, repo=REPO):
-    """放上附带的文件和响应头，再查一遍免费套餐的上限。返回附带的文件：名字 → 内容"""
+def finish(root, repo=REPO, regions=('d1', 'd2'), listing=None):
+    """放上地区名单、附带的文件和响应头，再查一遍免费套餐的上限。返回这些文件：名字 → 内容"""
     extras = {}
+    if listing:
+        extras['regions.json'] = listing
+        write(root, 'regions.json', listing)
     for path, key in EXTRAS.items():
         path = os.path.join(repo, path)
         if os.path.exists(path):
@@ -203,7 +245,7 @@ def finish(root, repo=REPO):
     sizes = [os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(root) for f in fs]
     if len(sizes) > MAX_FILES or max(sizes) > MAX_BYTES:
         raise Stop(f'超过免费套餐的上限：{len(sizes)} 个文件，最大 {max(sizes)} 字节')
-    write(root, '_headers', HEADERS.encode())
+    write(root, '_headers', headers(regions).encode())
     return extras
 
 
@@ -254,6 +296,14 @@ def verify(session, public, region, raw, samples, log):
     log(f'{region}：公开地址核对通过')
 
 
+def verify_extra(session, public, key, data):
+    for _ in range(8):                               # 边缘可能还有 5 分钟内的旧文件
+        if get(session, f'{public}/{key}') == data:
+            return
+        time.sleep(60)
+    raise Stop(f'公开地址的 {key} 和刚传的不一样')
+
+
 def probe(session, public, count=300):
     """像乱刷的人那样发请求。返回起止时间（UTC）"""
     good = f'{public}/d1/manifest.json'
@@ -277,7 +327,7 @@ def probe(session, public, count=300):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--source', required=True)
-    ap.add_argument('--regions', nargs='+', default=['d1', 'd2'])
+    ap.add_argument('--list', default=os.path.join(REPO, LIST), help='地区名单')
     ap.add_argument('--samples', type=int, default=20, help='从公开地址抽查几块')
     ap.add_argument('--build-only', metavar='目录', help='只备好文件和 wrangler 配置，不碰线上')
     ap.add_argument('--quiet', action='store_true', help='只印 ok / failed（公开仓库的日志谁都能看）')
@@ -289,7 +339,11 @@ def main():
         session = requests.Session()
         session.mount('https://', requests.adapters.HTTPAdapter(pool_maxsize=16))
         public, root = f'https://{HOST}', os.path.join(os.path.abspath(work), 'files')
-        live = {}
+        live, listed = {}, None
+        step('list')
+        with open(a.list, encoding='utf-8') as f:
+            raw_list = f.read()
+        dirs = [r['dir'] for r in read_list(raw_list)['regions']]
         if not a.build_only:
             token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
             if not token:
@@ -297,16 +351,21 @@ def main():
             step('name')
             check_name(session, token)
             step('host')
-            live = online(session, public, a.regions, resolves(HOST))
+            live = online(session, public, dirs, resolves(HOST))
+            listed = get(session, f'{public}/regions.json') if live else None
+        step('list')
+        listing = seal(raw_list, listed)
         done = {}
-        for r in a.regions:
+        for r in dirs:
             step(f'copy {r}')
             raw = build(session, a.source.rstrip('/'), r, live.get(r), root, log)
             if raw:
                 done[r] = raw
-        if not done:
-            raise Stop('来源一个目录都没有')
-        extras = finish(root)
+        step('list')
+        if set(done) != set(dirs):
+            raise Stop(f'名单里的 {sorted(set(dirs) - set(done))} 还没有数据')
+        step('finish')
+        extras = finish(root, regions=dirs, listing=listing)
         with open(os.path.join(work, 'wrangler.json'), 'w') as f:
             json.dump(config(root), f)
         if not a.build_only:
@@ -322,8 +381,7 @@ def main():
                 verify(session, public, r, raw, a.samples, log)
             for key, data in extras.items():
                 step('verify extras')
-                if get(session, f'{public}/{key}') != data:
-                    raise Stop(f'公开地址的 {key} 和刚传的不一样')
+                verify_extra(session, public, key, data)
             step('probe')
             print('probe', *probe(session, public))
     except Exception as e:
