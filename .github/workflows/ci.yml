@@ -14,6 +14,7 @@ on:
         - zh-Hans
         - en-US
         - en-CA
+        - fr-CA
         default: zh-Hans
       screenshot_device:
         type: choice
@@ -53,9 +54,15 @@ on:
         - '17.5'
         - all
         default: none
+      new_ios:
+        type: boolean
+        default: false
       perf_tests:
         type: string
         default: ''
+      perf_profile:
+        type: boolean
+        default: false
 concurrency:
   group: build-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -89,7 +96,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-core"
   build:
-    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' }}
+    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' && !inputs.new_ios }}
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
@@ -120,6 +127,7 @@ jobs:
         E1: ${{ inputs.store_shots && 'store' || 'hao' }}
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
+        E4: ${{ inputs.perf_profile }}
     - name: '7'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
@@ -245,3 +253,82 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-old-${{ matrix.ios }}"
+  new-ios-build:
+    if: ${{ !github.event.repository.private && inputs.new_ios }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      run: . ci/new-ios-build-1.sh
+    - name: '2'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_id }}
+      run: . ci/new-ios-build-2.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-new-build"
+  new-ios:
+    needs: new-ios-build
+    if: ${{ !github.event.repository.private && inputs.new_ios }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.repository }}
+      run: . ci/new-ios-1.sh
+    - name: '2'
+      run: . ci/new-ios-2.sh
+    - name: '3'
+      if: ${{ !cancelled() && env.UDID != '' }}
+      timeout-minutes: 40
+      env:
+        SIM_UDID: ${{ env.UDID }}
+        SHOT_SET: legacy
+      run: . ci/new-ios-3.sh
+    - name: '4'
+      if: ${{ !cancelled() && env.UDID != '' }}
+      run: . ci/new-ios-4.sh
+    - name: '5'
+      if: ${{ !cancelled() && env.UDID != '' }}
+      run: . ci/new-ios-5.sh
+    - name: '6'
+      if: ${{ !cancelled() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_id }}
+      run: . ci/new-ios-6.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-new"
