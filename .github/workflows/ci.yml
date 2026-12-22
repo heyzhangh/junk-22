@@ -117,6 +117,7 @@ jobs:
         SRC_KEY: ${{ secrets.SRC_KEY }}
       run: bash q --open
     - name: '1'
+      if: ${{ inputs.mac != 'macos-26-intel' }}
       run: . ci/build-1.sh
     - name: '2'
       run: . ci/build-2.sh
@@ -207,7 +208,7 @@ jobs:
       run: bash q --log "${{ github.run_number }}-build"
   old-ios:
     if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') != 'none' }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac == 'macos-26-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 150
     permissions:
       contents: write
