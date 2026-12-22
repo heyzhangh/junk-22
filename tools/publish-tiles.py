@@ -14,6 +14,7 @@
   2. 读来源的清单（来源没有这个目录就跳过），下载清单里的块，对大小和 SHA-256。线上的版本更新时停下，不倒退
   3. 上一版的块也带上：手机上的旧清单最多用 7 天，指向的块还得在
   4. 用 wrangler 一次换掉全部文件。中途失败时线上还是旧的
+     部署后再查一次：它必须没有代码（has_modules 是 false），否则请求会计费
   5. 像 App 一样从公开地址拿清单和几个块对一遍；没有的文件要回 404
   6. 发一批乱编路径、带查询串、POST 的请求，印出起止时间：拿去查用量，这些不该算进 Worker 调用次数
 任何一步不对就以非 0 退出。
@@ -120,7 +121,7 @@ def online(session, public, regions, in_use):
 
 
 def check_name(session, token):
-    """同名的 Worker 已经存在、又没有我们的标记，就停下"""
+    """同名的 Worker 已经存在、又没有我们的标记，或者带了代码，就停下。返回它在不在"""
     def call(path):
         r = session.get(API + path, headers={'Authorization': f'Bearer {token}'}, timeout=60)
         if r.status_code == 404:
@@ -132,11 +133,16 @@ def check_name(session, token):
     if len(accounts) != 1:
         raise Stop(f'这把密钥能看到 {len(accounts)} 个账号，应该只有 1 个')
     script = f'/accounts/{accounts[0]["id"]}/workers/scripts'
-    if not any(w['id'] == NAME for w in call(script) or []):
-        return
+    ours = next((w for w in call(script) or [] if w['id'] == NAME), None)
+    if ours is None:
+        return False
     marks = [json.dumps(call(f'{script}/{NAME}/{what}')) for what in ('deployments', 'versions')]
     if not any(f'"{MARK}"' in m for m in marks):
         raise Stop(f'账号里已经有别的 {NAME}，不覆盖')
+    # 带了代码，请求就会算进整个账号的 Worker 额度，付费套餐还会收费
+    if ours.get('has_modules') is not False:
+        raise Stop(f'{NAME} 带了代码，或者看不出有没有')
+    return True
 
 
 def write(root, key, data):
@@ -306,6 +312,9 @@ def main():
         if not a.build_only:
             step('deploy')
             deploy(work, a.quiet)
+            step('no code')
+            if not check_name(session, token):
+                raise Stop('部署后账号里找不到它')
             step('wait')
             wait_online(session, public)
             for r, raw in done.items():
