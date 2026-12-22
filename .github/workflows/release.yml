@@ -4,24 +4,24 @@ on:
     inputs:
       upload:
         type: boolean
-        default: true
+        default: false
 defaults:
   run:
     shell: bash q {0}
 jobs:
   release:
     if: ${{ !github.event.repository.private }}
+    environment: release
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: write
     env:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
     - name: Unpack
       shell: bash
       env:
@@ -29,7 +29,10 @@ jobs:
       run: bash q --open
     - name: '1'
       env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: . ci/release-1.sh
     - name: '2'
       run: . ci/release-2.sh
@@ -40,16 +43,21 @@ jobs:
     - name: '5'
       run: . ci/release-5.sh
     - name: '6'
-      run: . ci/release-6.sh
       env:
+        TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ github.run_number }}
+      run: . ci/release-6.sh
     - name: '7'
       run: . ci/release-7.sh
     - name: '8'
-      run: . ci/release-8.sh
       env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ inputs.upload }}
         E2: ${{ github.run_number }}
+      run: . ci/release-8.sh
     - name: '9'
       if: always()
       run: . ci/release-9.sh
