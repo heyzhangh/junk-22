@@ -60,6 +60,12 @@ on:
       perf_tests:
         type: string
         default: ''
+      mac:
+        type: choice
+        options:
+        - macos-26
+        - macos-26-intel
+        default: macos-26
       perf_profile:
         type: boolean
         default: false
@@ -97,8 +103,8 @@ jobs:
       run: bash q --log "${{ github.run_number }}-core"
   build:
     if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' && !inputs.new_ios }}
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ inputs.mac || 'macos-26' }}
+    timeout-minutes: 150
     permissions:
       contents: write
     steps:
@@ -257,7 +263,7 @@ jobs:
       run: bash q --log "${{ github.run_number }}-old-${{ matrix.ios }}"
   new-ios-build:
     if: ${{ !github.event.repository.private && inputs.new_ios }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac || 'macos-26' }}
     timeout-minutes: 60
     permissions:
       contents: write
