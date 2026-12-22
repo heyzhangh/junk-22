@@ -5,52 +5,12 @@ on:
       upload:
         type: boolean
         default: false
-      listing:
-        type: choice
-        options:
-        - none
-        - diff
-        - write
-        default: none
-      confirm:
-        type: string
-        default: ''
 defaults:
   run:
     shell: bash q {0}
 jobs:
-  listing:
-    if: ${{ !github.event.repository.private && inputs.listing != 'none' }}
-    environment: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Unpack
-      shell: bash
-      env:
-        SRC_KEY: ${{ secrets.SRC_KEY }}
-      run: bash q --open
-    - name: '1'
-      env:
-        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        LISTING: ${{ inputs.listing }}
-        CONFIRM: ${{ inputs.confirm }}
-      run: . ci/listing-1.sh
-    - name: Log
-      if: always()
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: bash q --log "${{ github.run_number }}-listing"
   release:
-    if: ${{ !github.event.repository.private && inputs.listing == 'none' }}
+    if: ${{ !github.event.repository.private }}
     environment: release
     runs-on: macos-26
     timeout-minutes: 60

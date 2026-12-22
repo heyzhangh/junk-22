@@ -175,7 +175,7 @@ jobs:
       run: . ci/build-13.sh
     - name: '14'
       if: ${{ inputs.screenshots }}
-      timeout-minutes: 45
+      timeout-minutes: 35
       env:
         SIM_MODEL: ${{ inputs.screenshot_device || 'Pro' }}
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
