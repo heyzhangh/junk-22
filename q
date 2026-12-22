@@ -20,7 +20,13 @@ case "${1:-}" in
     ;;
   *)
     { echo; echo "######## $(date -u +%H:%M:%S)  $(grep -m1 . "$1" | cut -c1-120)"; } >> "$LOG"
-    bash -e "$1" >> "$LOG" 2>&1; r=$?
+    if [ -n "${ASC_KEY_ID:-}${ASC_KEY_P8:-}${TEAM_ID:-}" ]; then
+      bash -e "$1" 2>&1 | perl -ne 'BEGIN { $| = 1; @v = sort { length $b <=> length $a } grep { length >= 6 }
+        map { s/^\s+|\s+$//gr } map { split /\n/, $ENV{$_} // "" } qw(ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 TEAM_ID) }
+        for my $x (@v) { s/\Q$x\E/***/g } print' >> "$LOG"; r=${PIPESTATUS[0]}
+    else
+      bash -e "$1" >> "$LOG" 2>&1; r=$?
+    fi
     echo "######## exit $r" >> "$LOG"
     ;;
 esac
