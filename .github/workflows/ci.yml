@@ -148,12 +148,14 @@ jobs:
     - name: '10'
       env:
         KIND: ${{ inputs.ipa_kind }}
+        E1: ${{ github.run_number }}
       run: . ci/build-10.sh
     - name: '11'
       if: ${{ inputs.ipa }}
       run: . ci/build-11.sh
       env:
-        E1: ${{ inputs.ipa_kind }}
+        E1: ${{ github.run_number }}
+        E2: ${{ inputs.ipa_kind }}
     - name: '12'
       if: ${{ inputs.ipa }}
       env:
@@ -173,7 +175,7 @@ jobs:
       run: . ci/build-13.sh
     - name: '14'
       if: ${{ inputs.screenshots }}
-      timeout-minutes: 35
+      timeout-minutes: 45
       env:
         SIM_MODEL: ${{ inputs.screenshot_device || 'Pro' }}
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
