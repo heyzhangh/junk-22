@@ -49,6 +49,8 @@ jobs:
       run: . ci/release-6.sh
     - name: '7'
       run: . ci/release-7.sh
+      env:
+        E1: ${{ github.run_number }}
     - name: '8'
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

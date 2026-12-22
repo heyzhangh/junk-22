@@ -148,12 +148,14 @@ jobs:
     - name: '10'
       env:
         KIND: ${{ inputs.ipa_kind }}
+        E1: ${{ github.run_number }}
       run: . ci/build-10.sh
     - name: '11'
       if: ${{ inputs.ipa }}
       run: . ci/build-11.sh
       env:
-        E1: ${{ inputs.ipa_kind }}
+        E1: ${{ github.run_number }}
+        E2: ${{ inputs.ipa_kind }}
     - name: '12'
       if: ${{ inputs.ipa }}
       env:
