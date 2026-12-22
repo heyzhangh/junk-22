@@ -229,6 +229,7 @@ jobs:
       env:
         SIM_UDID: ${{ env.UDID }}
         SHOT_SET: legacy
+        SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
       run: . ci/old-ios-6.sh
     - name: '7'
       if: ${{ !cancelled() }}
