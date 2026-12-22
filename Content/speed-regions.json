@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-22",
+  "version": "2026-12-22.2",
   "regions": [
     {"code": "CA", "dir": "d1", "names": {"zh-Hans": "加拿大", "en": "Canada", "fr": "Canada"},
      "boxes": [[41, -83, 42, -82],
