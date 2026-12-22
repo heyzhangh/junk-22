@@ -13,7 +13,11 @@ case "${1:-}" in
     ;;
   --log)
     [ -s "$LOG" ] || exit 0
-    gh release create "log-$2" "$LOG" --draft --target "$GITHUB_SHA" --title "log $2" --notes "" >/dev/null 2>&1; r=$?
+    for n in 1 2 3; do
+      e=$(gh release create "log-$2" "$LOG" --draft --target "$GITHUB_SHA" --title "log $2" --notes "" 2>&1 >/dev/null); r=$?
+      [ $r = 0 ] && break
+      echo "upload: $(printf '%s' "$e" | tail -n 2 | cut -c1-300)"; df -h . | tail -n 1; sleep 15
+    done
     gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
       --jq '[.[] | select(.draft and (.tag_name | startswith("log-")))] | sort_by(.created_at) | reverse | .[60:] | .[].id' 2>/dev/null \
       | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" >/dev/null 2>&1; done
