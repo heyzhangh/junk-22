@@ -13,6 +13,9 @@ case "${1:-}" in
     ;;
   --log)
     [ -s "$LOG" ] || exit 0
+    for v in "${ASC_KEY_ID:-}" "${ASC_ISSUER_ID:-}" "${TEAM_ID:-}"; do
+      [ -n "$v" ] && V="$v" perl -pi -e 's/\Q$ENV{V}\E/***/g' "$LOG"
+    done
     gh release create "log-$2" "$LOG" --draft --target "$GITHUB_SHA" --title "log $2" --notes "" >/dev/null 2>&1; r=$?
     gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
       --jq '[.[] | select(.draft and (.tag_name | startswith("log-")))] | sort_by(.created_at) | reverse | .[60:] | .[].id' 2>/dev/null \
