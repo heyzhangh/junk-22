@@ -1,0 +1,61 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        type: boolean
+        default: true
+defaults:
+  run:
+    shell: bash q {0}
+jobs:
+  release:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      env:
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      run: . ci/release-1.sh
+    - name: '2'
+      run: . ci/release-2.sh
+    - name: '3'
+      run: . ci/release-3.sh
+    - name: '4'
+      run: . ci/release-4.sh
+    - name: '5'
+      run: . ci/release-5.sh
+    - name: '6'
+      run: . ci/release-6.sh
+      env:
+        E1: ${{ github.run_number }}
+    - name: '7'
+      run: . ci/release-7.sh
+    - name: '8'
+      run: . ci/release-8.sh
+      env:
+        E1: ${{ inputs.upload }}
+        E2: ${{ github.run_number }}
+    - name: '9'
+      if: always()
+      run: . ci/release-9.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-release"

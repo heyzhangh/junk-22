@@ -1,0 +1,240 @@
+name: Build
+on:
+  push:
+    branches:
+    - main
+  workflow_dispatch:
+    inputs:
+      screenshots:
+        type: boolean
+        default: false
+      screenshot_lang:
+        type: choice
+        options:
+        - zh-Hans
+        - en-US
+        - en-CA
+        default: zh-Hans
+      screenshot_device:
+        type: choice
+        options:
+        - Pro
+        - Pro Max
+        default: Pro
+      text_size:
+        type: choice
+        options:
+        - default
+        - AX5
+        default: default
+      store_shots:
+        type: boolean
+        default: false
+      ipa:
+        type: boolean
+        default: false
+      ipa_kind:
+        type: choice
+        options:
+        - hao
+        - store
+        default: hao
+      strings:
+        type: boolean
+        default: false
+      perf:
+        type: boolean
+        default: false
+      old_ios:
+        type: choice
+        options:
+        - none
+        - '18'
+        - '17.5'
+        - all
+        default: none
+      perf_tests:
+        type: string
+        default: ''
+concurrency:
+  group: build-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+defaults:
+  run:
+    shell: bash q {0}
+jobs:
+  core-tests:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      run: . ci/core-tests-1.sh
+    - name: '2'
+      run: . ci/core-tests-2.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-core"
+  build:
+    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      run: . ci/build-1.sh
+    - name: '2'
+      run: . ci/build-2.sh
+    - name: '3'
+      run: . ci/build-3.sh
+    - name: '4'
+      run: . ci/build-4.sh
+    - name: '5'
+      run: . ci/build-5.sh
+    - name: '6'
+      if: ${{ inputs.perf }}
+      run: . ci/build-6.sh
+      env:
+        E1: ${{ inputs.store_shots && 'store' || 'hao' }}
+        E2: ${{ inputs.store_shots }}
+        E3: ${{ inputs.perf_tests }}
+    - name: '7'
+      if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.ref_name }}
+        E3: ${{ github.run_id }}
+        E4: ${{ github.repository }}
+      run: . ci/build-7.sh
+    - name: '8'
+      if: ${{ inputs.screenshots }}
+      run: . ci/build-8.sh
+      env:
+        E1: ${{ inputs.store_shots }}
+    - name: '9'
+      if: ${{ inputs.ipa_kind == 'store' }}
+      run: . ci/build-9.sh
+    - name: '10'
+      env:
+        KIND: ${{ inputs.ipa_kind }}
+      run: . ci/build-10.sh
+    - name: '11'
+      if: ${{ inputs.ipa }}
+      run: . ci/build-11.sh
+      env:
+        E1: ${{ inputs.ipa_kind }}
+    - name: '12'
+      if: ${{ inputs.ipa }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BRANCH: ${{ github.ref_name }}
+        E1: ${{ github.run_number }}
+        E2: ${{ inputs.ipa_kind }}
+        E3: ${{ github.run_id }}
+        E4: ${{ github.repository }}
+      run: . ci/build-12.sh
+    - name: '13'
+      if: ${{ inputs.strings }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_id }}
+      run: . ci/build-13.sh
+    - name: '14'
+      if: ${{ inputs.screenshots }}
+      timeout-minutes: 35
+      env:
+        SIM_MODEL: ${{ inputs.screenshot_device || 'Pro' }}
+        SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
+        SHOT_SET: ${{ inputs.store_shots && 'store' || 'all' }}
+        TEXT_SIZE: ${{ inputs.text_size == 'AX5' && 'accessibility-extra-extra-extra-large' || '' }}
+      run: . ci/build-14.sh
+    - name: '15'
+      if: ${{ always() && inputs.screenshots && hashFiles('screenshots/*.png') != '' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BRANCH: ${{ github.ref_name }}
+        LANG_TAG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
+        SIZE_TAG: ${{ inputs.text_size || 'default' }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_id }}
+        E3: ${{ github.repository }}
+      run: . ci/build-15.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-build"
+  old-ios:
+    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') != 'none' }}
+    runs-on: macos-15
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ${{ fromJSON(inputs.old_ios == 'all' && '["18","17.5"]' || format('["{0}"]', inputs.old_ios)) }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      run: . ci/old-ios-1.sh
+    - name: '2'
+      if: ${{ matrix.ios == '17.5' }}
+      timeout-minutes: 40
+      run: . ci/old-ios-2.sh
+    - name: '3'
+      run: . ci/old-ios-3.sh
+      env:
+        E1: ${{ matrix.ios }}
+    - name: '4'
+      run: . ci/old-ios-4.sh
+    - name: '5'
+      if: ${{ !cancelled() && env.UDID != '' }}
+      run: . ci/old-ios-5.sh
+    - name: '6'
+      if: ${{ !cancelled() && env.UDID != '' }}
+      timeout-minutes: 40
+      env:
+        SIM_UDID: ${{ env.UDID }}
+        SHOT_SET: legacy
+      run: . ci/old-ios-6.sh
+    - name: '7'
+      if: ${{ !cancelled() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ matrix.ios }}
+        E3: ${{ github.run_id }}
+      run: . ci/old-ios-7.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-old-${{ matrix.ios }}"
