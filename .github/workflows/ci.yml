@@ -28,6 +28,9 @@ on:
         - default
         - AX5
         default: default
+      shot_only:
+        type: string
+        default: ''
       store_shots:
         type: boolean
         default: false
@@ -127,8 +130,10 @@ jobs:
     - name: '3'
       run: . ci/build-3.sh
     - name: '4'
+      if: ${{ !inputs.shot_only }}
       run: . ci/build-4.sh
     - name: '5'
+      if: ${{ !inputs.shot_only }}
       run: . ci/build-5.sh
     - name: '6'
       if: ${{ inputs.perf }}
@@ -156,6 +161,7 @@ jobs:
       if: ${{ inputs.ipa_kind == 'store' }}
       run: . ci/build-9.sh
     - name: '10'
+      if: ${{ !inputs.shot_only || inputs.ipa }}
       env:
         KIND: ${{ inputs.ipa_kind }}
         E1: ${{ github.run_number }}
@@ -191,6 +197,7 @@ jobs:
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
         SHOT_WAIT: ${{ inputs.mac == 'macos-26-intel' && '15' || '0' }}
         SHOT_SET: ${{ inputs.store_shots && 'store' || 'all' }}
+        SHOT_ONLY: ${{ inputs.shot_only }}
         TEXT_SIZE: ${{ inputs.text_size == 'AX5' && 'accessibility-extra-extra-extra-large' || '' }}
       run: . ci/build-14.sh
     - name: '15'
