@@ -11,6 +11,12 @@ on:
         - macos-26
         - macos-26-intel
         default: macos-26
+      kind:
+        type: choice
+        options:
+        - store
+        - hao
+        default: store
       listing:
         type: choice
         options:
@@ -19,6 +25,7 @@ on:
         - write
         - builds
         - pick
+        - note
         default: none
       confirm:
         type: string
@@ -66,6 +73,7 @@ jobs:
       contents: write
     env:
       BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
+      KIND: ${{ inputs.kind || 'store' }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -90,6 +98,7 @@ jobs:
     - name: '4'
       run: . ci/release-4.sh
     - name: '5'
+      if: ${{ inputs.kind != 'hao' }}
       run: . ci/release-5.sh
     - name: '6'
       env:
