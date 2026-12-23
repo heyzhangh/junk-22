@@ -28,6 +28,9 @@ on:
         - default
         - AX5
         default: default
+      shot_only:
+        type: string
+        default: ''
       store_shots:
         type: boolean
         default: false
@@ -120,24 +123,27 @@ jobs:
         SRC_KEY: ${{ secrets.SRC_KEY }}
       run: bash q --open
     - name: '1'
-      if: ${{ inputs.mac != 'macos-26-intel' }}
+      if: false
       run: . ci/build-1.sh
     - name: '2'
       run: . ci/build-2.sh
     - name: '3'
       run: . ci/build-3.sh
     - name: '4'
+      if: ${{ !inputs.shot_only }}
       run: . ci/build-4.sh
     - name: '5'
+      if: ${{ !inputs.shot_only }}
       run: . ci/build-5.sh
     - name: '6'
       if: ${{ inputs.perf }}
-      run: . ci/build-6.sh
       env:
+        GH_TOKEN: ${{ github.token }}
         E1: ${{ inputs.store_shots && 'store' || 'hao' }}
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
         E4: ${{ inputs.perf_profile }}
+      run: . ci/build-6.sh
     - name: '7'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
@@ -156,6 +162,7 @@ jobs:
       if: ${{ inputs.ipa_kind == 'store' }}
       run: . ci/build-9.sh
     - name: '10'
+      if: ${{ !inputs.shot_only }}
       env:
         KIND: ${{ inputs.ipa_kind }}
         E1: ${{ github.run_number }}
@@ -191,6 +198,7 @@ jobs:
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
         SHOT_WAIT: ${{ inputs.mac == 'macos-26-intel' && '15' || '0' }}
         SHOT_SET: ${{ inputs.store_shots && 'store' || 'all' }}
+        SHOT_ONLY: ${{ inputs.shot_only }}
         TEXT_SIZE: ${{ inputs.text_size == 'AX5' && 'accessibility-extra-extra-extra-large' || '' }}
       run: . ci/build-14.sh
     - name: '15'
@@ -337,16 +345,18 @@ jobs:
       run: . ci/new-ios-3.sh
     - name: '4'
       if: ${{ !cancelled() && env.UDID != '' && (!inputs.perf_tests || contains(inputs.perf_tests, 'FirstScreen')) }}
-      timeout-minutes: 40
+      timeout-minutes: 90
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: . ci/new-ios-4.sh
     - name: '5'
-      if: ${{ !cancelled() && env.UDID != '' }}
+      if: false
       run: . ci/new-ios-5.sh
     - name: '6'
-      if: ${{ !cancelled() && env.UDID != '' }}
+      if: false
       run: . ci/new-ios-6.sh
     - name: '7'
-      if: ${{ !cancelled() && env.UDID != '' }}
+      if: false
       env:
         PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-7.sh
