@@ -322,7 +322,7 @@ jobs:
     - name: '2'
       run: . ci/new-ios-2.sh
     - name: '3'
-      if: ${{ !cancelled() && env.UDID != '' }}
+      if: ${{ !cancelled() && env.UDID != '' && !inputs.perf_tests }}
       timeout-minutes: 50
       env:
         SIM_UDID: ${{ env.UDID }}
@@ -337,6 +337,8 @@ jobs:
       run: . ci/new-ios-5.sh
     - name: '6'
       if: ${{ !cancelled() && env.UDID != '' }}
+      env:
+        PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-6.sh
     - name: '7'
       if: ${{ !cancelled() }}
