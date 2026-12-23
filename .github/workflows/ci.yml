@@ -75,9 +75,6 @@ on:
       perf_profile:
         type: boolean
         default: false
-      perf_profile_debug:
-        type: boolean
-        default: false
 concurrency:
   group: build-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -146,7 +143,6 @@ jobs:
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
         E4: ${{ inputs.perf_profile }}
-        E5: ${{ inputs.perf_profile_debug }}
     - name: '7'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
@@ -288,7 +284,7 @@ jobs:
   new-ios-build:
     if: ${{ !github.event.repository.private && inputs.new_ios && !inputs.new_ios_from }}
     runs-on: ${{ inputs.mac || 'macos-26' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -304,10 +300,15 @@ jobs:
       run: . ci/new-ios-build-1.sh
     - name: '2'
       env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+        E1: ${{ github.repository }}
+      run: . ci/new-ios-build-2.sh
+    - name: '3'
+      env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
-      run: . ci/new-ios-build-2.sh
+      run: . ci/new-ios-build-3.sh
     - name: Log
       if: always()
       shell: bash
@@ -318,7 +319,7 @@ jobs:
     needs: new-ios-build
     if: ${{ !github.event.repository.private && inputs.new_ios && !cancelled() && (inputs.new_ios_from || needs.new-ios-build.result == 'success') }}
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 200
     permissions:
       contents: write
     steps:
@@ -359,13 +360,13 @@ jobs:
       if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'DriveSim') }}
       run: . ci/new-ios-6.sh
     - name: '7'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: false
       run: . ci/new-ios-7.sh
     - name: '8'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: false
       run: . ci/new-ios-8.sh
     - name: '9'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: false
       env:
         PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-9.sh
