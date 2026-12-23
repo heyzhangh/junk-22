@@ -17,6 +17,8 @@ on:
         - none
         - diff
         - write
+        - builds
+        - pick
         default: none
       confirm:
         type: string
