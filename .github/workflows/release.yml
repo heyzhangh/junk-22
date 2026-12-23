@@ -24,6 +24,7 @@ on:
         - diff
         - write
         - builds
+        - new
         - pick
         - note
         default: none
