@@ -75,9 +75,6 @@ on:
       perf_profile:
         type: boolean
         default: false
-      perf_profile_debug:
-        type: boolean
-        default: false
 concurrency:
   group: build-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -146,7 +143,6 @@ jobs:
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
         E4: ${{ inputs.perf_profile }}
-        E5: ${{ inputs.perf_profile_debug }}
     - name: '7'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
