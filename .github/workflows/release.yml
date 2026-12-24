@@ -24,6 +24,7 @@ on:
         - diff
         - write
         - builds
+        - reviews
         - new
         - pick
         - note
