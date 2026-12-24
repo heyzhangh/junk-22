@@ -147,15 +147,19 @@ jobs:
         E3: ${{ github.run_id }}
       run: . ci/build-6.sh
     - name: '7'
-      if: ${{ !cancelled() && inputs.perf && (inputs.perf_tests == '' || contains(inputs.perf_tests, 'UITests')) }}
+      if: ${{ !cancelled() && inputs.perf && contains(inputs.perf_tests, 'OnboardingWalk') }}
+      timeout-minutes: 15
       run: . ci/build-7.sh
+    - name: '8'
+      if: ${{ !cancelled() && inputs.perf && (inputs.perf_tests == '' || contains(inputs.perf_tests, 'UITests')) }}
+      run: . ci/build-8.sh
       env:
         E1: ${{ inputs.store_shots && 'store' || 'hao' }}
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
         E4: ${{ inputs.perf_profile }}
         E5: ${{ inputs.perf_profile_debug }}
-    - name: '8'
+    - name: '9'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -163,28 +167,28 @@ jobs:
         E2: ${{ github.ref_name }}
         E3: ${{ github.run_id }}
         E4: ${{ github.repository }}
-      run: . ci/build-8.sh
-    - name: '9'
-      if: ${{ inputs.screenshots }}
       run: . ci/build-9.sh
+    - name: '10'
+      if: ${{ inputs.screenshots }}
+      run: . ci/build-10.sh
       env:
         E1: ${{ inputs.store_shots }}
-    - name: '10'
-      if: ${{ inputs.ipa_kind == 'store' }}
-      run: . ci/build-10.sh
     - name: '11'
+      if: ${{ inputs.ipa_kind == 'store' }}
+      run: . ci/build-11.sh
+    - name: '12'
       if: ${{ !inputs.shot_only }}
       env:
         KIND: ${{ inputs.ipa_kind }}
         E1: ${{ github.run_number }}
-      run: . ci/build-11.sh
-    - name: '12'
-      if: ${{ inputs.ipa }}
       run: . ci/build-12.sh
+    - name: '13'
+      if: ${{ inputs.ipa }}
+      run: . ci/build-13.sh
       env:
         E1: ${{ github.run_number }}
         E2: ${{ inputs.ipa_kind }}
-    - name: '13'
+    - name: '14'
       if: ${{ inputs.ipa }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -193,15 +197,15 @@ jobs:
         E2: ${{ inputs.ipa_kind }}
         E3: ${{ github.run_id }}
         E4: ${{ github.repository }}
-      run: . ci/build-13.sh
-    - name: '14'
+      run: . ci/build-14.sh
+    - name: '15'
       if: ${{ inputs.strings }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
-      run: . ci/build-14.sh
-    - name: '15'
+      run: . ci/build-15.sh
+    - name: '16'
       if: ${{ inputs.screenshots }}
       timeout-minutes: 90
       env:
@@ -211,8 +215,8 @@ jobs:
         SHOT_SET: ${{ inputs.store_shots && 'store' || 'all' }}
         SHOT_ONLY: ${{ inputs.shot_only }}
         TEXT_SIZE: ${{ inputs.text_size == 'AX5' && 'accessibility-extra-extra-extra-large' || '' }}
-      run: . ci/build-15.sh
-    - name: '16'
+      run: . ci/build-16.sh
+    - name: '17'
       if: ${{ always() && inputs.screenshots && hashFiles('screenshots/*.png') != '' }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -222,7 +226,7 @@ jobs:
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
         E3: ${{ github.repository }}
-      run: . ci/build-16.sh
+      run: . ci/build-17.sh
     - name: Log
       if: always()
       shell: bash
@@ -266,6 +270,7 @@ jobs:
       run: . ci/old-ios-5.sh
     - name: '6'
       if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      timeout-minutes: 95
       env:
         PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/old-ios-6.sh
@@ -280,7 +285,7 @@ jobs:
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
       run: . ci/old-ios-7.sh
     - name: '8'
-      if: ${{ !cancelled() }}
+      if: ${{ always() }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
