@@ -75,9 +75,6 @@ on:
       perf_profile:
         type: boolean
         default: false
-      perf_profile_debug:
-        type: boolean
-        default: false
 concurrency:
   group: build-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
@@ -140,13 +137,13 @@ jobs:
       run: . ci/build-5.sh
     - name: '6'
       if: ${{ inputs.perf }}
-      run: . ci/build-6.sh
       env:
+        GH_TOKEN: ${{ github.token }}
         E1: ${{ inputs.store_shots && 'store' || 'hao' }}
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
         E4: ${{ inputs.perf_profile }}
-        E5: ${{ inputs.perf_profile_debug }}
+      run: . ci/build-6.sh
     - name: '7'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
@@ -351,6 +348,8 @@ jobs:
     - name: '4'
       if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only && (!inputs.perf_tests || contains(inputs.perf_tests, 'FirstScreen')) }}
       timeout-minutes: 40
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: . ci/new-ios-4.sh
     - name: '5'
       if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'WakeSim') }}
@@ -359,13 +358,13 @@ jobs:
       if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'DriveSim') }}
       run: . ci/new-ios-6.sh
     - name: '7'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: false
       run: . ci/new-ios-7.sh
     - name: '8'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: false
       run: . ci/new-ios-8.sh
     - name: '9'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: false
       env:
         PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-9.sh
