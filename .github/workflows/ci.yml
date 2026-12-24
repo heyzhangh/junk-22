@@ -356,26 +356,29 @@ jobs:
       if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'WakeSim') }}
       run: . ci/new-ios-5.sh
     - name: '6'
-      if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'DriveSim') }}
+      if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'ReopenSim') }}
       run: . ci/new-ios-6.sh
     - name: '7'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'DriveSim') }}
       run: . ci/new-ios-7.sh
     - name: '8'
       if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
       run: . ci/new-ios-8.sh
     - name: '9'
       if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
-      env:
-        PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-9.sh
     - name: '10'
+      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
+      env:
+        PERF_TESTS: ${{ inputs.perf_tests }}
+      run: . ci/new-ios-10.sh
+    - name: '11'
       if: ${{ !cancelled() }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
-      run: . ci/new-ios-10.sh
+      run: . ci/new-ios-11.sh
     - name: Log
       if: always()
       shell: bash
