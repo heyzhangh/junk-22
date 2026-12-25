@@ -386,7 +386,7 @@ jobs:
         PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-10.sh
     - name: '11'
-      if: ${{ always() }}
+      if: ${{ !cancelled() }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
