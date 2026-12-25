@@ -20,7 +20,7 @@
      d1、d2 的位置和格式不变：1.0 以前的 App 不看名单，照旧直接读
   6. 像 App 一样从公开地址拿清单和几个块对一遍；没有的文件要回 404
   7. 发一批乱编路径、带查询串、POST 的请求，印出起止时间：拿去查用量，这些不该算进 Worker 调用次数
-任何一步不对就以非 0 退出。
+任何一步不对就以非 0 退出。部署以后才发现不对（第 4 步后半到第 7 步），先自动退回部署前的那一版。
 """
 import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
@@ -149,6 +149,26 @@ def check_name(session, token):
     if ours.get('has_modules') is not False:
         raise Stop(f'{NAME} 带了代码，或者看不出有没有')
     return True
+
+
+def script_path(session, token):
+    r = session.get(API + '/accounts', headers={'Authorization': f'Bearer {token}'}, timeout=60)
+    return f'{API}/accounts/{r.json()["result"][0]["id"]}/workers/scripts/{NAME}/deployments'
+
+
+def serving(session, token):
+    """现在线上用的是哪一版；还没有就返回 None"""
+    r = session.get(script_path(session, token), headers={'Authorization': f'Bearer {token}'}, timeout=60)
+    ds = (r.json().get('result') or {}).get('deployments') if r.status_code == 200 else None
+    return ds[0]['versions'][0]['version_id'] if ds else None
+
+
+def go_back(session, token, version):
+    """整个退回部署前的那一版"""
+    r = session.post(script_path(session, token), headers={'Authorization': f'Bearer {token}'}, timeout=60, json={
+        'strategy': 'percentage', 'versions': [{'version_id': version, 'percentage': 100}], 'annotations': {'workers/message': MARK}})
+    if r.status_code != 200:
+        raise Stop(f'退回上一版也没成功：HTTP {r.status_code}')
 
 
 def read_list(raw):
@@ -335,6 +355,7 @@ def main():
     log = (lambda *_: None) if a.quiet else print
     import requests
     work = a.build_only or tempfile.mkdtemp()
+    before = None
     try:
         session = requests.Session()
         session.mount('https://', requests.adapters.HTTPAdapter(pool_maxsize=16))
@@ -370,6 +391,7 @@ def main():
             json.dump(config(root), f)
         if not a.build_only:
             step('deploy')
+            before = serving(session, token)
             deploy(work, a.quiet)
             step('no code')
             if not check_name(session, token):
@@ -384,9 +406,16 @@ def main():
                 verify_extra(session, public, key, data)
             step('probe')
             print('probe', *probe(session, public))
+            before = None
     except Exception as e:
         # 公开日志只印停在哪一步，原因在本地跑时才印
         print(f'failed: {STEP}' if a.quiet else f'failed（{STEP}）：{e}')
+        if before:
+            try:
+                go_back(session, token, before)
+                print('back')
+            except Exception as e:
+                print('back failed' if a.quiet else f'back failed：{e}')
         sys.exit(1)
     finally:
         if not a.build_only:
