@@ -43,6 +43,21 @@ FALLBACK = {
     'tertiary': (50, 80), 'tertiary_link': (0, 0), 'unclassified': (50, 80),
     'residential': (50, 50), 'living_street': (20, 20),
 }
+MPH = 1.609344
+LOWER_BY = 32              # lower 图层：没标的路，图层比估值低也用，最多比估值低这么多（km/h，20 英里）
+DOUBT_IGNORE = 15          # doubt 图层比标注高这么多以内（km/h）：照用标注。两个数怎么来的见 docs/speed-limits.md
+DOUBT_FLAG = 20            # 高到这么多：数值不动，只当估算；再高才改用图层的
+MPH_COUNTRIES = ('US', 'GB')    # 限速牌写英里的国家：没写单位（按 OSM 规则当成公里）的多半是漏写了 mph
+# 镇边和城外的路往城外的估值抬，见 at_edge、estimate。数字是抬到比城外低多少（km/h）为止：
+# 美国镇边低估成片，抬满；加拿大只有少数省份的二级、三级路有，抬到差 20，再高只会漏判
+RURAL_FLOOR_COUNTRIES = {'US': 0, 'CA': 20}
+NEARBY_COUNTRIES = ('US',)  # 估值先看 NEARBY_DEG 见方以内的标注，样本不够才看 REGION_DEG 的
+NEARBY_DEG = 1
+NEARBY_CLASSES = ('residential', 'unclassified')     # 只管小路：大路多跨州县，附近标的少而偏，跟着看会估低
+EDGE_HOMES = 80            # 周围 3×3 格里居民区路段少于这么多：镇边或小村，不能当城里估
+EDGE_HOMES_RESIDENTIAL = 40     # 居民区的路要更稀才算（真小区限速确实低）
+LONG_RESIDENTIAL_M = 800   # 标成居民区、中间却这么长没断开的，多半是乡间路
+HOME_INSET = 0.001         # 国界往里缩约 100 米才算“在国内”：边境对面的路本来就写公里
 TILE_DEG = 1               # 给 App 下载的小块边长（度）
 
 
@@ -108,8 +123,10 @@ def latest_release(session):
     return rs[-1]
 
 
-def country_shape(code, bbox, release, log=print):
-    """Overture 行政区里这个国家的陆地范围（向外放 2 公里，边境上的路也算进来）"""
+def country_shape(code, bbox, release, log=print, buffer=0.02):
+    """Overture 行政区里这个国家或地区（香港在里面记作 dependency）的陆地范围。
+    默认向外放 0.02°（约 2 公里），边境上的路也算进来；紧挨着别的城市的小地方（香港、新加坡）用 0.002，免得混进对岸的路。
+    返回 (放宽后的范围, 往里缩一点的范围)"""
     import pyarrow.parquet as pq
     import requests
     import shapely
@@ -131,14 +148,16 @@ def country_shape(code, bbox, release, log=print):
             continue
         t = pf.read_row_groups(groups, columns=['subtype', 'class', 'country', 'geometry']).to_pylist()
         for r in t:
-            if r['subtype'] == 'country' and r['country'] == code and r['class'] in (None, 'land'):
+            if r['subtype'] in ('country', 'dependency') and r['country'] == code and r['class'] in (None, 'land'):
                 parts.append(shapely.from_wkb(r['geometry']))
     if not parts:
         sys.exit(f'Overture 行政区里找不到国家 {code}')
-    shape = shapely.union_all(parts).buffer(0.02)
+    land = shapely.union_all(parts)
+    shape, home = land.buffer(buffer), land.buffer(-HOME_INSET)
     shapely.prepare(shape)
+    shapely.prepare(home)
     log(f'国家 {code}：{len(parts)} 块陆地')
-    return shape
+    return shape, home
 
 
 def index_files(release, log=print):
@@ -171,10 +190,12 @@ def index_files(release, log=print):
 SKIP_FLAGS = {'is_under_construction', 'is_abandoned'}
 
 
-def read_rows(index, bbox, log=print, shape=None):
-    """返回范围内 subtype=road 的路段：(class, WKB, 限速片段, 中点)"""
+def read_rows(index, bbox, log=print, shape=None, mph_home=None):
+    """返回范围内 subtype=road 的路段：(class, WKB, 限速片段, 中点)。
+    mph_home：用英里的国家的范围，在里面却写成公里的限速另外处理（见 doubtful）"""
     import pyarrow.parquet as pq
     import requests
+    import shapely
     w, s, e, n = bbox
     session = requests.Session()
     cols = ['subtype', 'class', 'subclass', 'geometry', 'bbox', 'speed_limits', 'road_flags']
@@ -189,7 +210,6 @@ def read_rows(index, bbox, log=print, shape=None):
             batch = [r for r in batch if r['subtype'] == 'road' and not (
                 r['bbox']['xmin'] > e or r['bbox']['xmax'] < w or r['bbox']['ymin'] > n or r['bbox']['ymax'] < s)]
             if shape is not None and batch:
-                import shapely
                 bb = [r['bbox'] for r in batch]
                 inside = shapely.contains_xy(shape, [(b['xmin'] + b['xmax']) / 2 for b in bb],
                                              [(b['ymin'] + b['ymax']) / 2 for b in bb])
@@ -206,8 +226,10 @@ def read_rows(index, bbox, log=print, shape=None):
                 g = r['geometry']
                 mid = wkb_mid(g)
                 if mid:
-                    # 省内存：几何留着 WKB 原样，用到时再解；限速先化成 (从, 到, km/h, 方向)
-                    rows.append((cls, g, tuple(limit_pieces(r['speed_limits'] or [])), mid))
+                    # 省内存：几何留着 WKB 原样，用到时再解；限速先化成 (从, 到, km/h, 方向, 可疑)
+                    sl = r['speed_limits'] or []
+                    mph = bool(sl) and mph_home is not None and bool(shapely.contains_xy(mph_home, *mid))
+                    rows.append((cls, g, tuple(limit_pieces(sl, mph)), mid))
         log(f'  文件 {i + 1}/{len(index)}：读了 {len(groups)} 个行组，累计范围内道路 {len(rows)}')
     return rows
 
@@ -244,11 +266,29 @@ def kmh(ms):
     if not ms or ms.get('value') is None:
         return None
     v = ms['value']
-    return round(v * 1.609344) if (ms.get('unit') or 'km/h') == 'mph' else int(v)
+    return round(v * MPH) if (ms.get('unit') or 'km/h') == 'mph' else int(v)
 
 
-def limit_pieces(limits):
-    """Overture 的 speed_limits → [(从, 到, km/h, 方向)]，按路段长度的比例。
+def doubtful(v):
+    """在用英里的国家里，限速写成了公里。返回 (km/h, 可疑)。
+    - 正好是整 5 英里换算来的（56、89、105…）：真的写了公里，照用；
+    - 5 到 85 的整 5：多半漏写了 mph，按英里读；40 和 80 两种都说得通（25、50 英里），数值不动；
+    - 可疑的都按估算处理，而且不低于同类路的估值（build 里取大的那个）：宁可漏判，不冤枉"""
+    metric = v in {round(5 * k * MPH) for k in range(1, 18)}
+    if metric and (v % 5 or v > 85):
+        return v, False
+    if v % 5 == 0 and v <= 85 and not metric:
+        return round(v * MPH), True
+    return v, True
+
+
+def snap_mph(v):
+    """估值取到整 5 英里，免得显示成 31 mph"""
+    return round(max(1, round(v / MPH / 5)) * 5 * MPH) if v else v
+
+
+def limit_pieces(limits, mph_home=False):
+    """Overture 的 speed_limits → [(从, 到, km/h, 方向, 可疑)]，按路段长度的比例。
     方向 0 = 两个方向都是这个限速，1 = 只管顺着画线方向开的，-1 = 只管逆着开的。
     带别的条件的（货车、时段、天气等）不要：只判小汽车平时的限速。时段限速（学校区）数据里几乎没有，见 speed-limits-plan.md"""
     out = []
@@ -257,12 +297,15 @@ def limit_pieces(limits):
         heading = when.pop('heading', None)
         if when:
             continue
-        v = kmh(sl.get('max_speed'))
+        ms = sl.get('max_speed')
+        v, doubt = kmh(ms), False
+        if v and mph_home and (ms.get('unit') or 'km/h') != 'mph':
+            v, doubt = doubtful(v)
         if not v or v < 5 or v > 200:
             continue
         a, b = (sl.get('between') or [0.0, 1.0])[:2]
         d = 1 if heading == 'forward' else -1 if heading == 'backward' else 0
-        out.append((max(0.0, a), min(1.0, b), v, d))
+        out.append((max(0.0, a), min(1.0, b), v, d, doubt))
     return out
 
 
@@ -287,12 +330,28 @@ def cut(pts, a, b):
     return out
 
 
-def urban_cells(rows):
-    """居民区路段多的格子算城里（连同周围 8 格一起数）"""
+def home_counts(rows):
+    """每个格子里居民区路段的数目"""
     cnt = collections.Counter()
     for cls, _, _, m in rows:
         if cls in ('residential', 'living_street'):
             cnt[(math.floor(m[0] / URBAN_CELL), math.floor(m[1] / URBAN_CELL))] += 1
+    return cnt
+
+
+def at_edge(cnt, cls, m, meters):
+    """算在城里、其实是镇边或小村的路。“城里”的格子往外多算了一圈，镇外一两公里的乡间路也在里面；
+    2026-12-23 和美国官方限速比，误判的估算几乎都出在这里（官方 55 英里，估成 25）"""
+    x, y = math.floor(m[0] / URBAN_CELL), math.floor(m[1] / URBAN_CELL)
+    homes = sum(cnt.get((x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1))
+    if cls == 'residential':
+        return homes < EDGE_HOMES_RESIDENTIAL or meters >= LONG_RESIDENTIAL_M
+    return homes < EDGE_HOMES
+
+
+def urban_cells(rows):
+    """居民区路段多的格子算城里（连同周围 8 格一起数）"""
+    cnt = home_counts(rows)
     urban = set()
     for (x, y) in list(cnt):
         for dx in (-1, 0, 1):
@@ -314,40 +373,64 @@ def region(m):
     return (math.floor(m[0] / REGION_DEG), math.floor(m[1] / REGION_DEG))
 
 
+def nearby(m):
+    """更小的区域，见 NEARBY_COUNTRIES"""
+    return ('近', math.floor(m[0] / NEARBY_DEG), math.floor(m[1] / NEARBY_DEG))
+
+
 def pick(xs):
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(PCTL * len(xs)))]
 
 
-def priors(rows, urban):
-    """每个区域、每类路、城里 / 城外，已标限速的 75 分位。区域里样本不够用整个范围的，再不够用保底表"""
+def priors(rows, urban, mph=False, near=False):
+    """每个区域、每类路、城里 / 城外，已标限速的 75 分位。区域里样本不够用整个范围的，再不够用保底表。
+    可疑的标注不算样本；mph：估值取到整 5 英里；near：再按 NEARBY_DEG 的小区域各算一份"""
+    snap = snap_mph if mph else (lambda v: v)
     local = collections.defaultdict(list)
     overall = collections.defaultdict(list)
     for cls, _, pieces, m in rows:
         u = is_urban(urban, m)
-        for a, b, v, _ in pieces:
+        for _, _, v, _, doubt in pieces:
+            if doubt:
+                continue
             local[(region(m), cls, u)].append(v)
+            if near and cls in NEARBY_CLASSES:
+                local[(nearby(m), cls, u)].append(v)
             overall[(cls, u)].append(v)
     table, report = {}, []
     for cls in sorted(ROADS):
         for u in (True, False):
             xs = overall.get((cls, u), [])
             fb = FALLBACK.get(cls, (0, 0))[0 if u else 1]
-            g = pick(xs) if len(xs) >= MIN_SAMPLES else fb
+            g = snap(pick(xs) if len(xs) >= MIN_SAMPLES else fb)
             table[(None, cls, u)] = g
             report.append((cls, '城里' if u else '城外', g,
                            f'{len(xs)} 条已标的 75 分位' if len(xs) >= MIN_SAMPLES else f'样本 {len(xs)} 条，用保底',
                            f'中位 {sorted(xs)[len(xs) // 2]}' if xs else ''))
     for (rg, cls, u), xs in local.items():
         if len(xs) >= MIN_SAMPLES:
-            table[(rg, cls, u)] = pick(xs)
+            table[(rg, cls, u)] = snap(pick(xs))
     return table, report
 
 
-def estimate(table, urban, cls, m):
+def estimate(table, urban, cls, m, homes=None, meters=0, slack=0):
+    """homes（home_counts 的结果）给了才用：镇边的路取城里、城外两个估值里高的；
+    城外和镇边标成居民区的路，估值不低于同一带城外的乡间小路。
+    美国的乡间土路在 OSM 里大多标成 residential，标了限速的却多是小区里的，照它估会偏低。
+    slack：抬到比城外的估值低这么多为止（见 RURAL_FLOOR_COUNTRIES）"""
+    def look(c, inside):
+        for where in (nearby(m), region(m)):
+            v = table.get((where, c, inside))
+            if v is not None:
+                return v
+        return table.get((None, c, inside), 0)
     u = is_urban(urban, m)
-    v = table.get((region(m), cls, u))
-    return v if v is not None else table.get((None, cls, u), 0)
+    v = look(cls, u)
+    if homes is None or not v or cls == 'living_street' or (u and not at_edge(homes, cls, m, meters)):
+        return v
+    outside = [cls] + (['unclassified', 'tertiary'] if cls == 'residential' else [])
+    return max(v, max(look(c, False) for c in outside) - slack)
 
 
 # ---------- 输出 ----------
@@ -355,12 +438,14 @@ def estimate(table, urban, cls, m):
 EXTRA_ATTRIBUTION = []
 
 
-def build(rows, log=print, overlays=(), report=None):
+def build(rows, log=print, overlays=(), report=None, mph=False, rural_floor=None, near=False):
     """overlays：政府开放数据的限速图层（speed_limit_overlay.Overlay），只用来替换估算和未知的限速；
     report：覆盖率报告（speed_limit_overlay.Report），可以不给"""
     report = report if report is not None else ovl.Report()
+    everyone, overlays = overlays, [o for o in overlays if not o.check]
     urban = urban_cells(rows)
-    table, prior_lines = priors(rows, urban)
+    homes = home_counts(rows) if rural_floor is not None else None
+    table, prior_lines = priors(rows, urban, mph, near)
     for line in prior_lines:
         log('  估值 %-15s %s %3d  %s %s' % line)
     tiles = collections.defaultdict(list)
@@ -370,15 +455,26 @@ def build(rows, log=print, overlays=(), report=None):
         if len(pts) < 2:
             continue
         covered = []
-        est = estimate(table, urban, cls, m)
-        for a, b, v, d in pieces:
+        est = estimate(table, urban, cls, m, homes, ovl.length_m(pts) if homes is not None else 0, rural_floor or 0)
+        for a, b, v, d, doubt in pieces:
             covered.append((a, b))
             piece = cut(pts, a, b)
-            if d == 0:
-                emit(tiles, piece, v, 0)
-            else:
+            if doubt:
+                stats['doubtful'] += 1
+                meters = ovl.length_m(piece)
+                report.add('estimated_before', meters, ovl.scopes(overlays, piece), cls)
+                report.add('estimated_after', meters, ovl.scopes(overlays, piece), cls)
+                report.compare(everyone if d == 0 else (), piece, max(v, est or 0), True, meters)
+                emit(tiles, piece if d >= 0 else piece[::-1], max(v, est or 0), 1 | (2 if d else 0))
+                continue
+            report.compare(everyone if d == 0 else (), piece, v, False, ovl.length_m(piece))
+            for x0, x1, high in raised(overlays, piece, v):
+                sub = cut(piece, x0, x1)
+                if high:
+                    stats['raised'] += 1
+                    report.add('raised', ovl.length_m(sub), ovl.scopes(overlays, sub), cls)
                 # 只管一个方向的：画成那个方向的线，标 bit1
-                emit(tiles, piece if d > 0 else piece[::-1], v, 2)
+                emit(tiles, sub if d >= 0 else sub[::-1], high or v, (2 if d else 0) | (5 if high else 0))
             stats['tagged' if d == 0 else 'directed'] += 1
             meters = ovl.length_m(piece)
             report.add('tagged', meters, ovl.scopes(overlays, piece), cls)
@@ -396,14 +492,39 @@ def build(rows, log=print, overlays=(), report=None):
             stats['estimated' if est else 'unknown'] += 1
             piece = cut(pts, a, b)
             report.add('estimated_before' if est else 'unknown', ovl.length_m(piece), ovl.scopes(overlays, piece), cls)
-            fill(tiles, piece, est, overlays, report, stats, cls=cls, all_overlays=overlays)
+            report.compare(everyone, piece, est, True, ovl.length_m(piece))
+            fill(tiles, piece, est, overlays, report, stats, cls=cls, all_overlays=overlays, mph=mph)
     return tiles, stats, len(urban)
 
 
-def fill(tiles, piece, est, overlays, report, stats, scope=None, cls=None, all_overlays=()):
+def doubted(v, gov, mode):
+    """标注 v 比政府数据 gov 低时改用多少（按估算处理）；None = 照用标注。
+    raise：政府更高就用政府的。
+    doubt：政府数据里有不少成片的默认值，不能全信，只管差得多的：先把标注当估算，差得更多才改用政府的"""
+    if gov is None or gov <= v:
+        return None
+    if mode != 'doubt':
+        return gov
+    return None if gov - v <= DOUBT_IGNORE else v if gov - v <= DOUBT_FLAG else gov
+
+
+def raised(overlays, piece, v):
+    """标注的限速比政府数据低的地方：开了 raise 或 doubt 的图层在这里说了算，见 doubted，按估算处理（bit0 + bit2）。
+    两边不一致时宁可漏判。返回 [(从, 到, 改用的限速或 None)]，首尾相接"""
+    parts = [(0.0, 1.0, None)]
+    for o in overlays:
+        if o.raises:
+            hit = [(a, b, doubted(v, x, o.raises)) for a, b, x in o.split(piece)]
+            if any(x for _, _, x in hit):
+                return hit
+    return parts
+
+
+def fill(tiles, piece, est, overlays, report, stats, scope=None, cls=None, all_overlays=(), mph=False):
     """没标限速的一段：先按顺序问各个政府图层，问不到的部分照旧用估算值（标 bit0）。
     图层给的限速标 bit2（来源是政府数据）。规则（D129）：
-    - 图层的值比估值低：不用，保留估值（宁可漏判；首跑时三分之一的不一致是图层更低）；
+    - 图层的值比估值低：不用，保留估值（宁可漏判；首跑时三分之一的不一致是图层更低）。
+      开了 lower 的图层除外：和标注核对过、比估值准，低的也用，但离估值太远的多半是图层错了，最多低 LOWER_BY；
     - trust=tagged：当标注限速用（只标 bit2）；trust=estimated（默认）：按估算处理（bit0 + bit2），
       判定线 = max(图层, 估值) + 估算余量，不会比原来更严"""
     if scope is None:
@@ -419,7 +540,13 @@ def fill(tiles, piece, est, overlays, report, stats, scope=None, cls=None, all_o
     for a, b, v in first.split(piece):
         sub = cut(piece, a, b)
         if v is None:
-            fill(tiles, sub, est, rest, report, stats, scope, cls, all_overlays)
+            fill(tiles, sub, est, rest, report, stats, scope, cls, all_overlays, mph)
+        elif est and v < est and first.lower:
+            emit(tiles, sub, max(v, snap_mph(est - LOWER_BY) if mph else est - LOWER_BY), 5)
+            stats['lowered'] += 1
+            meters = ovl.length_m(sub)
+            report.add('replaced_est:' + first.name, meters, scope, cls)
+            report.add('estimated_after', meters, scope, cls)
         elif est and v < est:
             emit(tiles, sub, est, 1)
             meters = ovl.length_m(sub)
@@ -505,6 +632,7 @@ def main():
     ap.add_argument('--tiles', help='同时按 1° 切块输出到这个目录（带 manifest.json）')
     ap.add_argument('--release', help='Overture 版本，默认最新')
     ap.add_argument('--country', help='只要这个国家里的路（ISO 两位代码，如 CA），按 Overture 行政区边界')
+    ap.add_argument('--buffer', type=float, default=0.02, help='国界向外放多少度，默认 0.02；香港、新加坡用 0.002')
     ap.add_argument('--tile-deg', type=int, default=1, help='小块边长（度），默认 1')
     ap.add_argument('--chunk-deg', type=int, default=0,
                     help='按这么大的方块分批处理（内存只装一块，美国这样大的国家用 4）；0 = 整个范围一次处理')
@@ -514,9 +642,14 @@ def main():
     ap.add_argument('--version', help='清单的版本号，默认今天的日期')
     ap.add_argument('--overlay', action='append', default=[], metavar='名字=文件',
                     help='政府开放数据的限速图层（GeoJSON 行，properties.limit 为 km/h），只替换估算限速；可以给多个，前面的优先。'
-                         '文件名后加 :tagged 当标注限速用，默认按估算处理')
+                         '文件名后加 :tagged 当标注限速用，默认按估算处理；'
+                         '再加 :lower，没标的路图层比估值低也用；'
+                         '最后再加 :raise，标注的限速比图层低的地方也改用图层的；'
+                         '或者加 :doubt，差得多才管（图层不全可信时用，见 doubted）；'
+                         '加 :check 只拿来比对，不并进数据')
     ap.add_argument('--attribution', action='append', default=[],
                     help='清单里追加的署名（用了 --overlay 时写上对应的许可署名）')
+    ap.add_argument('--numbers', help='同一份报告的 JSON，给自动检查读')
     ap.add_argument('--report', help='覆盖率报告（Markdown）写到这个文件')
     a = ap.parse_args()
     per = 10**9 if a.flat else 999
@@ -534,18 +667,31 @@ def main():
     import requests
     release = a.release or latest_release(requests.Session())
     print(f'Overture {release}，范围 {bbox}')
-    shape = country_shape(a.country, bbox, release) if a.country else None
+    shape, home = country_shape(a.country, bbox, release, buffer=a.buffer) if a.country else (None, None)
+    mph, rural_floor = a.country in MPH_COUNTRIES, RURAL_FLOOR_COUNTRIES.get(a.country)
+    near = a.country in NEARBY_COUNTRIES
+    home = home if mph else None
     index = index_files(release)
     overlays = []
     for spec in a.overlay:
         name, _, path = spec.partition('=')
-        trust = 'estimated'
+        trust, raises, lower = 'estimated', False, False
+        for mode in ('raise', 'doubt', 'check'):
+            if path.endswith(':' + mode):
+                path, raises = path[:-len(mode) - 1], mode
+        if path.endswith(':lower'):
+            path, lower = path[:-6], True
         if path.endswith(':tagged') or path.endswith(':estimated'):
             path, _, trust = path.rpartition(':')
         if not path:
             sys.exit('--overlay 要写成 名字=文件（或 名字=文件:tagged）')
+        if a.chunk_deg:      # 全国的图层一次装不进内存：先按方块拆开，做到哪块读哪块
+            parts = ovl.split_file(path, a.chunk_deg)
+            print(f'图层 {name}：按 {a.chunk_deg}° 拆成 {len(parts)} 份')
+            overlays.append((name, parts, trust, raises, lower))
+            continue
         o = ovl.Overlay.load(name, path)
-        o.trust = trust
+        o.trust, o.raises, o.check, o.lower = trust, raises, raises == 'check', lower
         print(f'图层 {name}：{o.lines} 条线，丢掉 {o.dropped} 条（没有限速或数值不合理），{"当标注限速用" if trust == "tagged" else "按估算处理"}')
         overlays.append(o)
     global EXTRA_ATTRIBUTION
@@ -556,10 +702,12 @@ def main():
         if a.report:
             os.makedirs(os.path.dirname(os.path.abspath(a.report)), exist_ok=True)
             open(a.report, 'w', encoding='utf-8').write(report.markdown(f'限速来源覆盖率（{a.country or a.bbox}）'))
+        if a.numbers:
+            json.dump({'release': release, **report.numbers()}, open(a.numbers, 'w'))
 
     if not a.chunk_deg:
-        rows = read_rows(index, bbox, shape=shape)
-        tiles, stats, n_urban = build(rows, overlays=overlays, report=report)
+        rows = read_rows(index, bbox, shape=shape, mph_home=home)
+        tiles, stats, n_urban = build(rows, overlays=overlays, report=report, mph=mph, rural_floor=rural_floor, near=near)
         write_report()
         print('路段：', dict(stats), f'城里格子 {n_urban}')
         if a.out:
@@ -581,18 +729,23 @@ def main():
                 continue
             print(f'== 方块 {x0},{y0}（{c}°）')
             rows = read_rows(index, (x0 - 0.01, y0 - 0.01, x0 + c + 0.01, y0 + c + 0.01), shape=shape,
-                             log=lambda *_: None)
+                             log=lambda *_: None, mph_home=home)
             if not rows:
                 continue
             part = ovl.Report()
-            tiles, stats, _ = build(rows, log=lambda *_: None, overlays=overlays, report=part)
+            here = []
+            for name, parts, trust, raises, lower in overlays:
+                o = ovl.Overlay.load(name, parts[(x0 // c, y0 // c)]) if (x0 // c, y0 // c) in parts else ovl.Overlay(name)
+                o.trust, o.raises, o.check, o.lower = trust, raises, raises == 'check', lower
+                here.append(o)
+            tiles, stats, _ = build(rows, log=lambda *_: None, overlays=here, report=part, mph=mph, rural_floor=rural_floor, near=near)
             report.merge(part)
             total.update(stats)
             inside = lambda k: x0 <= k[0] * TILE_DEG < x0 + c and y0 <= k[1] * TILE_DEG < y0 + c
             got = write_tile_files(tiles, a.tiles, keep=inside)
             entries += got
             print(f'   道路 {len(rows)}，小块 {len(got)}：', dict(stats))
-            del rows, tiles
+            del rows, tiles, here
     es = write_manifest(entries, a.tiles, release, bbox, a.tag, per, a.version)
     write_report()
     print('路段：', dict(total))

@@ -10,9 +10,13 @@
   # 已知图层地址和字段时直接给
   fetch_arcgis.py --layer https://…/FeatureServer/0 --field SPEED_LIMIT --bbox=… --out x.geojsonl
 
-字段是 mph 时加 --mph，按 km/h 存（四舍五入到 5）。
+  # 上千万条的全国图层：按编号区间并行取，不先要编号清单，不按范围筛
+  fetch_arcgis.py --layer … --field SPEED_LIMIT --mph --step 10000 --out x.geojsonl
+
+字段是 mph 时加 --mph，按 km/h 存（四舍五入到 5；--step 时按整 5 英里准确换算，和 OSM 的 mph 标注对得上）。
 """
 import argparse, json, re, sys, time
+from concurrent.futures import ThreadPoolExecutor
 
 ARCGIS = 'https://www.arcgis.com/sharing/rest/content/items/'
 SPEED_FIELD = re.compile(r'speed', re.I)
@@ -101,13 +105,53 @@ def fetch(session, layer, field, bbox, out, mph=False):
     print(f'共 {n} 条有限速的线 → {out}')
 
 
+def fetch_ranges(session, layer, field, out, step, mph=False, workers=6):
+    """上千万条的图层：returnIdsOnly 会超时，直接按编号一段一段取，几段同时取。
+    没取全就退出"""
+    meta = get(session, layer, {'f': 'json'})
+    oid = meta.get('objectIdField') or 'OBJECTID'
+    stat = [{'statisticType': 'max', 'onStatisticField': oid, 'outStatisticFieldName': 'top'}]
+    top = get(session, layer + '/query', {'f': 'json', 'where': '1=1', 'outStatistics': json.dumps(stat)})['features'][0]['attributes']['top']
+    factor = max(1, -(-step // int(meta.get('maxRecordCount') or PAGE)))
+
+    def batch(lo, hi):
+        j = get(session, layer + '/query', {
+            'f': 'geojson', 'where': f'{oid} >= {lo} AND {oid} < {hi} AND {field} IS NOT NULL', 'outFields': field,
+            'outSR': 4326, 'geometryPrecision': 5, 'maxAllowableOffset': 0.00002, 'maxRecordCountFactor': factor})
+        if j.get('exceededTransferLimit') or (j.get('properties') or {}).get('exceededTransferLimit'):
+            if hi - lo < 2:
+                sys.exit(f'编号 {lo} 一条都取不下来')
+            mid = (lo + hi) // 2
+            return batch(lo, mid) + batch(mid, hi)
+        rows = []
+        for f in j.get('features') or []:
+            v = (f.get('properties') or {}).get(field)
+            if not f.get('geometry') or not isinstance(v, (int, float)):
+                continue
+            if mph and (v % 5 or not 10 <= v <= 85):      # 999 之类的占位值
+                continue
+            rows.append(json.dumps({'type': 'Feature', 'geometry': f['geometry'],
+                                    'properties': {'limit': round(v * 1.609344) if mph else round(v)}}) + '\n')
+        return rows
+
+    n = 0
+    with open(out, 'w', encoding='utf-8') as fh, ThreadPoolExecutor(workers) as pool:
+        for rows in pool.map(lambda lo: batch(lo, lo + step), range(0, top + 1, step)):
+            fh.writelines(rows)
+            n += len(rows)
+    print(f'编号到 {top}，共 {n} 条有限速的线 → {out}')
+    if not n:
+        sys.exit('一条都没取到')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--item', help='ArcGIS Online 条目编号')
     ap.add_argument('--layer', help='要素图层地址（…/FeatureServer/0）')
     ap.add_argument('--field', help='限速字段名')
-    ap.add_argument('--bbox', required=True, help='西,南,东,北（度）')
+    ap.add_argument('--bbox', help='西,南,东,北（度）；用 --step 时不要')
     ap.add_argument('--mph', action='store_true', help='字段单位是 mph')
+    ap.add_argument('--step', type=int, default=0, help='按编号区间取，每段这么多条（上千万条的图层用 10000）')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     import requests
@@ -119,6 +163,10 @@ def main():
         layer, field = discover(s, a.item)
     else:
         sys.exit('要给 --item，或者 --layer 加 --field')
+    if a.step:
+        return fetch_ranges(s, layer, field, a.out, a.step, a.mph)
+    if not a.bbox:
+        sys.exit('要给 --bbox 或 --step')
     fetch(s, layer, field, tuple(float(v) for v in a.bbox.split(',')), a.out, a.mph)
 
 
