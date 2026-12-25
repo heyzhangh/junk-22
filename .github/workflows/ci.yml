@@ -154,9 +154,9 @@ jobs:
       if: ${{ !cancelled() && inputs.perf && (inputs.perf_tests == '' || contains(inputs.perf_tests, 'UITests')) }}
       run: . ci/build-8.sh
       env:
-        E1: ${{ inputs.store_shots && 'store' || 'hao' }}
-        E2: ${{ inputs.store_shots }}
-        E3: ${{ inputs.perf_tests }}
+        E1: ${{ inputs.perf_tests }}
+        E2: ${{ inputs.store_shots && 'store' || 'hao' }}
+        E3: ${{ inputs.store_shots }}
         E4: ${{ inputs.perf_profile }}
         E5: ${{ inputs.perf_profile_debug }}
     - name: '9'
