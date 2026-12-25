@@ -9,7 +9,7 @@
 连续同一个限速的点连成一段。短于 40 米的命中段不算（多半是路口横穿过去的路），
 两段同限速之间短于 30 米的空档补上。
 """
-import bisect, collections, json, math
+import bisect, collections, json, math, os, tempfile
 
 SAMPLE_M = 15.0
 MAX_DIST_M = 12.0
@@ -20,8 +20,33 @@ CELL_DEG = 0.002          # 网格约 200 米
 COARSE_DEG = 0.02         # 范围格子约 2 公里
 M_PER_DEG = 111_320.0
 
-# 合理的限速（km/h）；别的值当作数据错误丢掉
-PLAUSIBLE = set(range(10, 135, 5))
+# 合理的限速（km/h）；别的值当作数据错误丢掉。后一半是整 5 英里换算来的
+PLAUSIBLE = set(range(10, 135, 5)) | {round(k * 5 * 1.609344) for k in range(2, 18)}
+
+
+def split_file(path, deg, margin=0.02):
+    """把图层文件按 deg 度的方块拆成小文件（块边外留 margin 度，跨块的线两边都有）。返回 {(x, y): 文件}"""
+    out = tempfile.mkdtemp(prefix='overlay-', dir=os.path.dirname(os.path.abspath(path)))
+    files = {}
+    with open(path, encoding='utf-8') as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            g = json.loads(line).get('geometry') or {}
+            pts = g.get('coordinates') or []
+            if g.get('type') == 'MultiLineString':
+                pts = [p for part in pts for p in part]
+            if not pts:
+                continue
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            for x in range(math.floor((min(xs) - margin) / deg), math.floor((max(xs) + margin) / deg) + 1):
+                for y in range(math.floor((min(ys) - margin) / deg), math.floor((max(ys) + margin) / deg) + 1):
+                    if (x, y) not in files:
+                        files[(x, y)] = open(os.path.join(out, f'{x}_{y}.geojsonl'), 'w', encoding='utf-8')
+                    files[(x, y)].write(line)
+    for f in files.values():
+        f.close()
+    return {k: f.name for k, f in files.items()}
 
 
 def _xy(lon, lat, k):
@@ -32,12 +57,17 @@ class Overlay:
     def __init__(self, name):
         self.name = name
         self.cells = collections.defaultdict(list)   # (cx, cy) -> [(lon1, lat1, lon2, lat2, limit)]
+        self.hot = set()        # 12 米内可能有线的格子：不在里面的点不用查，全国的图层靠它省时间
         self.lines = 0
         self.dropped = 0
         self.extent = None      # (西, 南, 东, 北)：报告里“图层范围内”的统计用
         self.coarse = set()     # 有图层线的约 2 公里格子：报告里“图层范围内”按它算，不按外接矩形（会框进邻省）
         # tagged：当标注限速用（标 bit2）；estimated：按估算处理（bit0 + bit2，App 多留余量、最多算轻）
         self.trust = 'estimated'
+        self.lower = False      # 没标的路，比估值低的也用（见 build-speed-limits-overture.py 的 fill）
+        self.check = False      # 只拿来比对，不并进数据
+        self._last = (None, None)   # 同一段路连着问几次（比对、并入）：记住上一次的结果
+        self.raises = False     # 'raise' / 'doubt'：OSM 标注比这个图层低时怎么办（见 build-speed-limits-overture.py 的 doubted）
 
     # ---------- 读 ----------
 
@@ -61,6 +91,9 @@ class Overlay:
             piece = (a, b, c, d, limit)
             for cell in self._cells_of(a, b, c, d):
                 self.cells[cell].append(piece)
+            my = MAX_DIST_M * 1.05 / M_PER_DEG
+            mx = my / max(0.05, math.cos(math.radians(max(abs(b), abs(d)))))
+            self.hot.update(self._cells_of(min(a, c) - mx, min(b, d) - my, max(a, c) + mx, max(b, d) + my))
 
     def add_feature(self, f):
         g = f.get('geometry') or {}
@@ -117,9 +150,11 @@ class Overlay:
 
     def lookup(self, lon, lat, bearing):
         """这个点、这个方向（度，0–360，不分正反）上图层给的限速；没有返回 None"""
+        cx, cy = math.floor(lon / CELL_DEG), math.floor(lat / CELL_DEG)
+        if (cx, cy) not in self.hot:
+            return None
         k = math.cos(math.radians(lat))
         px, py = _xy(lon, lat, k)
-        cx, cy = math.floor(lon / CELL_DEG), math.floor(lat / CELL_DEG)
         best = None
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
@@ -149,6 +184,11 @@ class Overlay:
 
     def split(self, pts):
         """把一条路按图层的限速切开：返回 [(起点比例, 终点比例, 限速或 None)]，按顺序首尾相接，覆盖 0–1"""
+        if self._last[0] is not pts:
+            self._last = (pts, self._split(pts))
+        return self._last[1]
+
+    def _split(self, pts):
         if len(pts) < 2:
             return [(0.0, 1.0, None)]
         k = math.cos(math.radians(pts[0][1]))
@@ -207,6 +247,8 @@ class Report:
     def __init__(self):
         self.km = collections.Counter()          # tagged / estimated_before / estimated_after / unknown / unknown_after / replaced:<name>
         self.scoped = collections.defaultdict(collections.Counter)   # 图层名 -> 同上，只算图层范围内的路
+        # 并入之前和各图层比：(图层, 是不是估算, 我们的, 图层的) -> km。每月自动检查用它算和官方差多少
+        self.versus = collections.Counter()
         self.agree_km = collections.Counter()
         self.disagree = collections.Counter()
         self.samples = []
@@ -247,8 +289,22 @@ class Report:
         self.samples.sort(key=lambda x: -x[5])
         del self.samples[50:]
 
+    def compare(self, overlays, pts, ours, estimated, meters):
+        if not ours:
+            return
+        for o in overlays:
+            for a, b, v in o.split(pts):
+                if v is not None:
+                    self.versus[o.name, int(estimated), ours, v] += meters * (b - a) / 1000
+
+    def numbers(self):
+        """给程序读的报告：各类里程，和各图层的比对"""
+        return {'km': {k: round(v, 3) for k, v in sorted(self.km.items()) if '|' not in k},
+                'versus': [[*k, round(v, 3)] for k, v in sorted(self.versus.items())]}
+
     def merge(self, other):
         self.km.update(other.km)
+        self.versus.update(other.versus)
         for name, c in other.scoped.items():
             self.scoped[name].update(c)
         for name, g in other.gaps.items():
@@ -276,6 +332,8 @@ class Report:
             out.append(f'  - {key[13:]} 填上 {km[key]:,.0f} km（{pct(km[key])}），按估算处理（多留余量），仍算在估算里')
         for key in sorted(k for k in km if k.startswith('kept_estimate:') and '|' not in k):
             out.append(f'  - {key[14:]} 比估值低、没用 {km[key]:,.0f} km（{pct(km[key])}），保留估值')
+        if km['raised'] > 0:
+            out.append(f'  - OSM 标注比政府数据低、改用政府的 {km["raised"]:,.0f} km（{pct(km["raised"])}），按估算处理，仍算在 OSM 标注里')
         return out
 
     @staticmethod
