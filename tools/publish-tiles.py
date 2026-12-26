@@ -27,7 +27,7 @@ import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, sock
 # 公开地址，都指向同一个 Worker、同一份文件。第一个是拿来判断线上版本的，每个都要核对。
 # 只加不删：旧版 App 写死了 tiles.mrhao.cc。加进这里再发布，wrangler 就会在 Cloudflare 上加好这个地址；
 # App 用哪个看 project.yml 的 DS_SPEED_LIMIT_HOST
-HOSTS = ['tiles.mrhao.cc']
+HOSTS = ['tiles.mrhao.cc', 'tiles.snowlit.dev']
 NAME = 'roadlark-tiles'     # 账号里还有别的 Worker，名字不能重
 WRANGLER = 'wrangler@4.176.2'
 MARK = 'publish-tiles.py'   # 每次部署都带上这句说明，用来认出是我们建的
