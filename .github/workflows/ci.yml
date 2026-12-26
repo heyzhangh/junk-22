@@ -63,6 +63,12 @@ on:
       new_ios:
         type: boolean
         default: false
+      duo:
+        type: boolean
+        default: false
+      sdk27:
+        type: boolean
+        default: false
       perf_tests:
         type: string
         default: ''
@@ -111,7 +117,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-core"
   build:
-    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' && !inputs.new_ios }}
+    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' && !inputs.new_ios && !inputs.duo }}
     runs-on: ${{ inputs.mac || 'macos-26' }}
     timeout-minutes: 150
     permissions:
@@ -235,8 +241,8 @@ jobs:
       run: bash q --log "${{ github.run_number }}-build"
   old-ios:
     if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') != 'none' }}
-    runs-on: ${{ inputs.mac == 'macos-26-intel' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 150
+    runs-on: ${{ inputs.sdk27 && 'xcode-27' || inputs.mac == 'macos-26-intel' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: ${{ inputs.sdk27 && 200 || 150 }}
     permissions:
       contents: write
     strategy:
@@ -254,10 +260,14 @@ jobs:
       run: bash q --open
     - name: '1'
       run: . ci/old-ios-1.sh
+      env:
+        E1: ${{ inputs.sdk27 }}
     - name: '2'
-      if: ${{ matrix.ios == '17.5' }}
+      if: ${{ matrix.ios == '17.5' || inputs.sdk27 }}
       timeout-minutes: 40
       run: . ci/old-ios-2.sh
+      env:
+        E1: ${{ matrix.ios == '18' && '18.6' || matrix.ios }}
     - name: '3'
       run: . ci/old-ios-3.sh
       env:
@@ -299,8 +309,8 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-old-${{ matrix.ios }}"
   new-ios-build:
-    if: ${{ !github.event.repository.private && inputs.new_ios && !inputs.new_ios_from }}
-    runs-on: ${{ inputs.mac || 'macos-26' }}
+    if: ${{ !github.event.repository.private && (inputs.new_ios || (inputs.duo && !inputs.sdk27)) && !inputs.new_ios_from }}
+    runs-on: ${{ inputs.sdk27 && 'xcode-27' || inputs.mac || 'macos-26' }}
     timeout-minutes: 60
     permissions:
       contents: write
@@ -315,6 +325,8 @@ jobs:
       run: bash q --open
     - name: '1'
       run: . ci/new-ios-build-1.sh
+      env:
+        E1: ${{ inputs.sdk27 }}
     - name: '2'
       env:
         GH_TOKEN: ${{ github.token }}
@@ -398,3 +410,62 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-new"
+  duo:
+    needs: new-ios-build
+    if: ${{ !github.event.repository.private && inputs.duo && !cancelled() && (inputs.sdk27 || inputs.new_ios_from || needs.new-ios-build.result == 'success') }}
+    runs-on: xcode-27
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      if: ${{ !inputs.sdk27 }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FROM: ${{ inputs.new_ios_from }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.repository }}
+      run: . ci/duo-1.sh
+    - name: '2'
+      run: . ci/duo-2.sh
+      env:
+        E1: ${{ inputs.store_shots }}
+    - name: '3'
+      if: ${{ !cancelled() }}
+      env:
+        DUO_SCREENS: ${{ inputs.shot_only }}
+        DUO_SET: ${{ inputs.store_shots && 'store' || 'all' }}
+        SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
+      run: . ci/duo-3.sh
+    - name: '4'
+      if: ${{ !cancelled() && !inputs.store_shots && !inputs.sdk27 }}
+      env:
+        DUO_SCREENS: ${{ inputs.shot_only || 'main,trips,trends,detail,detail-map,live,settings,onboarding' }}
+      run: . ci/duo-4.sh
+    - name: '5'
+      if: ${{ !cancelled() && !inputs.store_shots }}
+      env:
+        SHOT_ONLY: ${{ inputs.shot_only || 'main,main@dark,trips,trips-filter,trips-select,trends,detail,detail-items,detail-map,live,live-open,manual,recorder,settings,notify,onboarding,onboarding4,trend-brake' }}
+        SHOT_WAIT: 10
+      run: . ci/duo-5.sh
+    - name: '6'
+      if: ${{ always() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_id }}
+      run: . ci/duo-6.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-duo"
