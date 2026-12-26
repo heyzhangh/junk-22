@@ -84,6 +84,8 @@ concurrency:
 defaults:
   run:
     shell: bash q {0}
+env:
+  TEST_RUNNER_LIVE_TILES: '1'
 jobs:
   core-tests:
     if: ${{ !github.event.repository.private }}
