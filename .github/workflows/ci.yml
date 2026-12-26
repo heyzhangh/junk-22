@@ -374,6 +374,8 @@ jobs:
     - name: '4'
       if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only && (!inputs.perf_tests || contains(inputs.perf_tests, 'FirstScreen')) }}
       timeout-minutes: 40
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: . ci/new-ios-4.sh
     - name: '5'
       if: ${{ !cancelled() && env.UDID != '' && contains(inputs.perf_tests, 'WakeSim') }}
