@@ -28,6 +28,7 @@ on:
         - new
         - pick
         - note
+        - primary
         default: none
       confirm:
         type: string

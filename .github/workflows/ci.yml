@@ -43,6 +43,13 @@ on:
         - hao
         - store
         default: hao
+      store_features:
+        type: choice
+        options:
+        - 'off'
+        - coach
+        - coach_hotspots
+        default: 'off'
       strings:
         type: boolean
         default: false
@@ -165,10 +172,13 @@ jobs:
       run: . ci/build-9.sh
       env:
         E1: ${{ inputs.store_shots && 'store' || 'hao' }}
-        E2: ${{ inputs.store_shots }}
-        E3: ${{ inputs.perf_tests }}
-        E4: ${{ inputs.perf_profile }}
-        E5: ${{ inputs.perf_profile_debug }}
+        E2: ${{ inputs.store_shots && inputs.store_features || 'coach_hotspots' }}
+        E3: ${{ inputs.store_shots }}
+        E4: ${{ inputs.store_features == 'coach_hotspots' && 'YES' || 'NO' }}
+        E5: ${{ startsWith(inputs.store_features, 'coach') && 'YES' || 'NO' }}
+        E6: ${{ inputs.perf_tests }}
+        E7: ${{ inputs.perf_profile }}
+        E8: ${{ inputs.perf_profile_debug }}
     - name: '10'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
@@ -183,6 +193,8 @@ jobs:
       run: . ci/build-11.sh
       env:
         E1: ${{ inputs.store_shots }}
+        E2: ${{ inputs.store_features == 'coach_hotspots' && 'YES' || 'NO' }}
+        E3: ${{ startsWith(inputs.store_features, 'coach') && 'YES' || 'NO' }}
     - name: '12'
       if: ${{ inputs.ipa_kind == 'store' }}
       run: . ci/build-12.sh
@@ -190,7 +202,9 @@ jobs:
       if: ${{ inputs.ipa || (!inputs.shot_only && !inputs.perf && !inputs.screenshots) }}
       env:
         KIND: ${{ inputs.ipa_kind }}
-        E1: ${{ github.run_number }}
+        E1: ${{ inputs.store_features == 'coach_hotspots' && 'YES' || 'NO' }}
+        E2: ${{ startsWith(inputs.store_features, 'coach') && 'YES' || 'NO' }}
+        E3: ${{ github.run_number }}
       run: . ci/build-13.sh
     - name: '14'
       if: ${{ inputs.ipa }}
@@ -198,6 +212,8 @@ jobs:
       env:
         E1: ${{ github.run_number }}
         E2: ${{ inputs.ipa_kind }}
+        E3: ${{ inputs.store_features == 'coach_hotspots' && 'YES' || 'NO' }}
+        E4: ${{ startsWith(inputs.store_features, 'coach') && 'YES' || 'NO' }}
     - name: '15'
       if: ${{ inputs.ipa }}
       env:
