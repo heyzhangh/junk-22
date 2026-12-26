@@ -285,13 +285,17 @@ jobs:
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
       run: . ci/old-ios-7.sh
     - name: '8'
+      if: always()
+      continue-on-error: true
+      run: . ci/old-ios-8.sh
+    - name: '9'
       if: ${{ always() }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ matrix.ios }}
         E3: ${{ github.run_id }}
-      run: . ci/old-ios-8.sh
+      run: . ci/old-ios-9.sh
     - name: Log
       if: always()
       shell: bash
@@ -386,12 +390,16 @@ jobs:
         PERF_TESTS: ${{ inputs.perf_tests }}
       run: . ci/new-ios-10.sh
     - name: '11'
+      if: always()
+      continue-on-error: true
+      run: . ci/new-ios-11.sh
+    - name: '12'
       if: ${{ always() }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
-      run: . ci/new-ios-11.sh
+      run: . ci/new-ios-12.sh
     - name: Log
       if: always()
       shell: bash
