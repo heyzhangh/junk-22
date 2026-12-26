@@ -6,9 +6,15 @@
 #
 # 参数：环境变量 A，Base64 编码的 JSON（编码是为了运行日志里看不出参数），空 = 按默认跑加拿大和美国：
 #   {"regions": [{"country": "CA", "bbox": "-141,41.6,-52.6,83.2", "tag": "d1", "chunk": "0"}, ...],
+#               # buffer 可不写：国界向外放多少度，紧挨着别的城市的小地方用 0.002；
+#               # release 可不写：Overture 版本，默认最新。要和检查过的那份一样时写上，例如 2026-12-16.0
 #    "overlays": {"CA": [...]},   # 政府开放数据，格式见下（D107、D129），值在 decisions.md
+#    "gate": {门槛},              # 可不写：发布前和线上、和官方数据比，没过就以 3 退出，线上不变（tools/speed-limit-gate.py）
+#    "dry": true,                # 可不写：只生成和检查，不上传
 #    "rollback": false}           # true：把 manifest-previous.json 换回 manifest.json，不重新生成
-# overlays 每一项：{"name", "item" 或 "layer"+"field", "bbox", "attribution", 可选 "mph", "trust": "tagged"}。
+# overlays 每一项：{"name", "item" 或 "layer"+"field", "bbox", "attribution", 可选 "mph", "trust": "tagged", "raise": true}；
+# 不是 ArcGIS 的写 "gml" 或 "geojson"（文件网址）和 "field"，不用 bbox；geojson 可加 "where": "字段=值1|值2"。raise：标注的限速比政府数据低的地方也改用政府的，按估算处理；政府数据不全可信的写 "raise": "doubt"，差得多才管。lower：没标的路，政府数据比估值低也用（要先核对过它比估值准）。
+# 上千万条的图层写 "layer"+"field"，用 "step": 10000 代替 bbox（按编号分段取）。
 # 不写 trust 就按估算处理（多留余量、最多算轻）。
 #
 # 其他环境变量：GH_TOKEN（数据仓的 github.token）、GITHUB_REPOSITORY（数据仓）、K（可选，清单签名私钥 PEM，
@@ -33,6 +39,7 @@ finish() {
   cd "$W"
   find logs -type f -empty -delete        # Release 不收空附件，有一个空的整批都传不上
   tag="log-${GITHUB_RUN_NUMBER:-0}"
+  if [ -n "${LOGS:-}" ]; then cp logs/* "$LOGS"/; exit "$code"; fi      # 自动更新把几份日志合在一起传
   gh release create "$tag" logs/* -R "$REPO" --draft --title "$tag" --notes "$code" >/dev/null 2>&1
   gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft and (.tag_name | startswith("log-"))) | .id' 2>/dev/null \
     | tail -n +4 | while read -r id; do gh api -X DELETE "repos/$REPO/releases/$id" >/dev/null 2>&1; done
@@ -59,7 +66,7 @@ EOF
 ROLLBACK=$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1]))["rollback"]).lower())' "$PARAMS")
 NREG=$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["regions"]))' "$PARAMS")
 
-pip install --quiet pyarrow requests shapely
+pip install --quiet pyarrow requests shapely pyproj
 
 for i in $(seq 0 $((NREG - 1))); do
   eval "$(python3 - "$PARAMS" "$i" <<'EOF'
@@ -67,6 +74,8 @@ import json, shlex, sys
 r = json.load(open(sys.argv[1]))['regions'][int(sys.argv[2])]
 for k in ('country', 'bbox', 'tag', 'chunk'):
     print(f'{k.upper()}={shlex.quote(str(r[k]))}')
+print('BUFFER=' + shlex.quote(str(r.get('buffer', 0.02))))
+print('RELEASE=' + shlex.quote(str(r.get('release', ''))))
 EOF
 )"
   echo "===== $COUNTRY ($TAG) ====="
@@ -90,32 +99,49 @@ open(os.path.join(pub, 'keep.txt'), 'w').write('\n'.join(sorted(refs)) + '\n')
 EOF
     cp "$R/cur/manifest.json" "$PUB/manifest-previous.json"
   else
-    # 政府开放数据：先下载，下不成这一版就不用它
+    # 政府开放数据：先下载。下不成：开了 raise 的整个停下，其他的这一版不用它
     OVERLAY_ARGS=()
     mkdir -p "$R/overlays"
-    eval "OVERLAY_ARGS=($(python3 - "$PARAMS" "$COUNTRY" "$R/overlays" "$S" <<'EOF'
+    python3 - "$PARAMS" "$COUNTRY" "$R/overlays" "$S" > "$R/overlays/args" <<'EOF'
 import json, shlex, subprocess, sys
 params, country, odir, src = sys.argv[1:]
 args = []
 for it in json.load(open(params))['overlays'].get(country, []):
     name = it['name']
     out = f'{odir}/{name}.geojsonl'
-    cmd = [sys.executable, f'{src}/tools/speed-limit-sources/fetch_arcgis.py', '--bbox=' + it['bbox'], '--out', out]
-    cmd += ['--layer', it['layer'], '--field', it['field']] if it.get('layer') else ['--item', it['item']]
-    cmd += ['--mph'] if it.get('mph') else []
+    if it.get('file'):       # 自动更新已经下载好了
+        cmd = ['cp', it['file'], out]
+    elif it.get('gml'):
+        cmd = [sys.executable, f'{src}/tools/speed-limit-sources/fetch_gml.py', '--url', it['gml'], '--field', it['field'], '--out', out]
+    elif it.get('geojson'):
+        cmd = [sys.executable, f'{src}/tools/speed-limit-sources/fetch_geojson.py', '--url', it['geojson'], '--field', it['field'],
+               '--where', it.get('where', ''), '--out', out]
+        cmd += ['--ckan', it['ckan']] if it.get('ckan') else []
+    else:
+        cmd = [sys.executable, f'{src}/tools/speed-limit-sources/fetch_arcgis.py', '--out', out]
+        cmd += ['--step', str(it['step'])] if it.get('step') else ['--bbox=' + it['bbox']]
+        cmd += ['--layer', it['layer'], '--field', it['field']] if it.get('layer') else ['--item', it['item']]
+        cmd += ['--mph'] if it.get('mph') else []
     if subprocess.run(cmd, stdout=sys.stderr).returncode != 0:
+        if it.get('raise'):      # 少了它会把限速写低，宁可这个月不更新
+            sys.exit(f'{name} 下载失败，这个地区这次不发布')
         print(f'{name} 下载失败，这一版不用它', file=sys.stderr)
         continue
-    trust = ':tagged' if it.get('trust') == 'tagged' else ''   # 默认按估算处理，见 D129
-    args += ['--overlay', f'{name}={out}{trust}', '--attribution', it['attribution']]
+    trust = (':tagged' if it.get('trust') == 'tagged' else '') + (':lower' if it.get('lower') else '') + (':check' if it.get('check') else {'doubt': ':doubt'}.get(it.get('raise'), ':raise') if it.get('raise') else '')   # 默认按估算处理，见 D129
+    args += ['--overlay', f'{name}={out}{trust}'] + ([] if it.get('check') else ['--attribution', it['attribution']])
 print(shlex.join(args))
 EOF
-))"
-    python3 "$S/tools/build-speed-limits-overture.py" --bbox="$BBOX" --country "$COUNTRY" --chunk-deg "$CHUNK" \
-      --flat --version "$VERSION" --tiles "$R/out/new" "${OVERLAY_ARGS[@]}" --report "$R/out/coverage.md"
+    eval "OVERLAY_ARGS=($(cat "$R/overlays/args"))"      # 分两步写：下载失败要在上一步停下，写在 eval 里会被吞掉
+    python3 "$S/tools/build-speed-limits-overture.py" --bbox="$BBOX" --country "$COUNTRY" --chunk-deg "$CHUNK" --buffer "$BUFFER" ${RELEASE:+--release "$RELEASE"} \
+      --flat --version "$VERSION" --tiles "$R/out/new" "${OVERLAY_ARGS[@]}" --report "$R/out/coverage.md" --numbers "$R/out/numbers.json"
+    cp "$R/out/coverage.md" "$W/logs/coverage-$TAG.md"
+    if python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); json.dump(p["gate"],open(sys.argv[2],"w")) if p.get("gate") else sys.exit(1)' "$PARAMS" "$R/limits.json"; then
+      OLD=(); [ -f "$R/cur/manifest.json" ] && OLD=(--old "$R/cur" --from "${GITHUB_SERVER_URL:-https://github.com}/$REPO/releases/download" --tag "$TAG")
+      python3 "$S/tools/speed-limit-gate.py" --new "$R/out/new" "${OLD[@]}" --numbers "$R/out/numbers.json" --limits "$R/limits.json" --out "$W/logs/gate-$TAG.json"
+    fi
+    if python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("dry"))' "$PARAMS"; then continue; fi
     python3 "$S/tools/speed-limit-release-plan.py" --new "$R/out/new" --current "$R/cur/manifest.json" \
       --tag "$TAG" --out "$PUB"
-    cp "$R/out/coverage.md" "$W/logs/coverage-$TAG.md"
     cp "$PUB/summary.json" "$W/logs/summary-$TAG.json"
   fi
 
