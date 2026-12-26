@@ -63,6 +63,13 @@ on:
       new_ios:
         type: boolean
         default: false
+      suite:
+        type: choice
+        options:
+        - none
+        - patch
+        - full
+        default: none
       perf_tests:
         type: string
         default: ''
@@ -111,7 +118,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-core"
   build:
-    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' && !inputs.new_ios }}
+    if: ${{ !github.event.repository.private && (inputs.old_ios || 'none') == 'none' && !inputs.new_ios && (inputs.suite || 'none') == 'none' }}
     runs-on: ${{ inputs.mac || 'macos-26' }}
     timeout-minutes: 150
     permissions:
@@ -126,40 +133,43 @@ jobs:
         SRC_KEY: ${{ secrets.SRC_KEY }}
       run: bash q --open
     - name: '1'
-      if: ${{ inputs.mac != 'macos-26-intel' }}
+      if: ${{ inputs.mac != 'macos-26-intel' && !inputs.perf && !inputs.screenshots }}
       run: . ci/build-1.sh
     - name: '2'
       run: . ci/build-2.sh
     - name: '3'
       run: . ci/build-3.sh
     - name: '4'
-      if: ${{ !inputs.shot_only }}
+      if: ${{ !inputs.shot_only && (!inputs.perf_tests || contains(inputs.perf_tests, 'AppTests') || contains(inputs.perf_tests, 'TipStore')) }}
       run: . ci/build-4.sh
     - name: '5'
-      if: ${{ !inputs.shot_only }}
+      if: ${{ !inputs.shot_only && contains(inputs.perf_tests, 'TipStore') }}
       run: . ci/build-5.sh
     - name: '6'
+      if: ${{ !cancelled() && inputs.perf && !contains(inputs.perf_tests, 'AppTests') && (contains(inputs.perf_tests, 'Sim') || contains(inputs.perf_tests, 'OnboardingWalk')) }}
+      run: . ci/build-6.sh
+    - name: '7'
       if: ${{ !cancelled() && inputs.perf && (contains(inputs.perf_tests, 'DriveSim') || contains(inputs.perf_tests, 'WakeSim') || contains(inputs.perf_tests, 'ReopenSim')) }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ inputs.perf_tests }}
         E2: ${{ github.run_number }}
         E3: ${{ github.run_id }}
-      run: . ci/build-6.sh
-    - name: '7'
-      if: ${{ !cancelled() && inputs.perf && contains(inputs.perf_tests, 'OnboardingWalk') }}
-      timeout-minutes: 15
       run: . ci/build-7.sh
     - name: '8'
-      if: ${{ !cancelled() && inputs.perf && (inputs.perf_tests == '' || contains(inputs.perf_tests, 'UITests')) }}
+      if: ${{ !cancelled() && inputs.perf && contains(inputs.perf_tests, 'OnboardingWalk') }}
+      timeout-minutes: 15
       run: . ci/build-8.sh
+    - name: '9'
+      if: ${{ !cancelled() && inputs.perf && (inputs.perf_tests == '' || contains(inputs.perf_tests, 'UITests')) }}
+      run: . ci/build-9.sh
       env:
         E1: ${{ inputs.store_shots && 'store' || 'hao' }}
         E2: ${{ inputs.store_shots }}
         E3: ${{ inputs.perf_tests }}
         E4: ${{ inputs.perf_profile }}
         E5: ${{ inputs.perf_profile_debug }}
-    - name: '9'
+    - name: '10'
       if: ${{ always() && inputs.perf && hashFiles('perf.log') != '' }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -167,28 +177,28 @@ jobs:
         E2: ${{ github.ref_name }}
         E3: ${{ github.run_id }}
         E4: ${{ github.repository }}
-      run: . ci/build-9.sh
-    - name: '10'
-      if: ${{ inputs.screenshots }}
       run: . ci/build-10.sh
+    - name: '11'
+      if: ${{ inputs.screenshots }}
+      run: . ci/build-11.sh
       env:
         E1: ${{ inputs.store_shots }}
-    - name: '11'
-      if: ${{ inputs.ipa_kind == 'store' }}
-      run: . ci/build-11.sh
     - name: '12'
-      if: ${{ !inputs.shot_only }}
+      if: ${{ inputs.ipa_kind == 'store' }}
+      run: . ci/build-12.sh
+    - name: '13'
+      if: ${{ inputs.ipa || (!inputs.shot_only && !inputs.perf && !inputs.screenshots) }}
       env:
         KIND: ${{ inputs.ipa_kind }}
         E1: ${{ github.run_number }}
-      run: . ci/build-12.sh
-    - name: '13'
-      if: ${{ inputs.ipa }}
       run: . ci/build-13.sh
+    - name: '14'
+      if: ${{ inputs.ipa }}
+      run: . ci/build-14.sh
       env:
         E1: ${{ github.run_number }}
         E2: ${{ inputs.ipa_kind }}
-    - name: '14'
+    - name: '15'
       if: ${{ inputs.ipa }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -197,15 +207,15 @@ jobs:
         E2: ${{ inputs.ipa_kind }}
         E3: ${{ github.run_id }}
         E4: ${{ github.repository }}
-      run: . ci/build-14.sh
-    - name: '15'
+      run: . ci/build-15.sh
+    - name: '16'
       if: ${{ inputs.strings }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
-      run: . ci/build-15.sh
-    - name: '16'
+      run: . ci/build-16.sh
+    - name: '17'
       if: ${{ inputs.screenshots }}
       timeout-minutes: 90
       env:
@@ -215,8 +225,8 @@ jobs:
         SHOT_SET: ${{ inputs.store_shots && 'store' || 'all' }}
         SHOT_ONLY: ${{ inputs.shot_only }}
         TEXT_SIZE: ${{ inputs.text_size == 'AX5' && 'accessibility-extra-extra-extra-large' || '' }}
-      run: . ci/build-16.sh
-    - name: '17'
+      run: . ci/build-17.sh
+    - name: '18'
       if: ${{ always() && inputs.screenshots && hashFiles('screenshots/*.png') != '' }}
       env:
         GH_TOKEN: ${{ github.token }}
@@ -226,7 +236,7 @@ jobs:
         E1: ${{ github.run_number }}
         E2: ${{ github.run_id }}
         E3: ${{ github.repository }}
-      run: . ci/build-17.sh
+      run: . ci/build-18.sh
     - name: Log
       if: always()
       shell: bash
@@ -398,3 +408,94 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-new"
+  suite-build:
+    if: ${{ !github.event.repository.private && (inputs.suite || 'none') != 'none' }}
+    runs-on: ${{ inputs.mac || 'macos-26' }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      run: . ci/suite-build-1.sh
+    - name: '2'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_id }}
+        E3: ${{ github.repository }}
+      run: . ci/suite-build-2.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-suite-build"
+  suite:
+    needs: suite-build
+    if: ${{ !github.event.repository.private && (inputs.suite || 'none') != 'none' }}
+    runs-on: ${{ matrix.part == '27' && 'xcode-27' || startsWith(matrix.part, 'se') && (inputs.mac == 'macos-26-intel' && 'macos-15-intel' || 'macos-15') || inputs.mac || 'macos-26' }}
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.suite == 'full' && '["26a","26b","26c","26d","27","se18","se17.5"]' || format('["26a","26b",{0}{1}"27","se18"]', contains(inputs.perf_tests, 'Tests') && '"26c",' || '', contains(inputs.perf_tests, 'Sim') && '"26d",' || '')) }}
+    env:
+      PART: ${{ matrix.part }}
+      SUITE: ${{ inputs.suite }}
+      EXTRA: ${{ inputs.perf_tests }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      if: ${{ !startsWith(matrix.part, 'se') }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.repository }}
+      run: . ci/suite-1.sh
+    - name: '2'
+      if: ${{ startsWith(matrix.part, 'se') }}
+      timeout-minutes: 45
+      run: . ci/suite-2.sh
+    - name: '3'
+      id: prep
+      run: . ci/suite-3.sh
+    - name: '4'
+      if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+      run: . ci/suite-4.sh
+    - name: '5'
+      if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+      run: . ci/suite-5.sh
+    - name: '6'
+      if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+      run: . ci/suite-6.sh
+    - name: '7'
+      if: ${{ always() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+        E2: ${{ github.run_attempt }}
+        E3: ${{ github.run_id }}
+      run: . ci/suite-7.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-suite-${{ matrix.part }}-${{ github.run_attempt }}"
