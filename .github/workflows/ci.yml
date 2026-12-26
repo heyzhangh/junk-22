@@ -1,0 +1,23 @@
+name: Build
+on:
+  workflow_dispatch:
+    inputs:
+      mac: {type: string, default: macos-26}
+jobs:
+  build:
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 40
+    permissions: {contents: write}
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcrun simctl list runtimes -j > rt.json
+          python3 dump.py rt.json || true
+          gh release create "loc-${{ github.run_number }}" out/*.txt --draft --target "$GITHUB_SHA" --title "loc ${{ github.run_number }}" --notes x > /dev/null
+          echo ok
+      - run: |
+          bash shots.sh > out/shots.log 2>&1 || true
+          zip -qr shots.zip out
+          gh release upload "loc-${{ github.run_number }}" shots.zip > /dev/null
+          echo ok
