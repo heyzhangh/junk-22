@@ -24,7 +24,10 @@
 """
 import argparse, concurrent.futures, hashlib, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
-HOST = 'tiles.mrhao.cc'     # 换地址时 project.yml 的 DS_SPEED_LIMIT_HOST 一起改
+# 公开地址，都指向同一个 Worker、同一份文件。第一个是拿来判断线上版本的，每个都要核对。
+# 只加不删：旧版 App 写死了 tiles.mrhao.cc。加进这里再发布，wrangler 就会在 Cloudflare 上加好这个地址；
+# App 用哪个看 project.yml 的 DS_SPEED_LIMIT_HOST
+HOSTS = ['tiles.mrhao.cc']
 NAME = 'roadlark-tiles'     # 账号里还有别的 Worker，名字不能重
 WRANGLER = 'wrangler@4.176.2'
 MARK = 'publish-tiles.py'   # 每次部署都带上这句说明，用来认出是我们建的
@@ -269,11 +272,11 @@ def finish(root, repo=REPO, regions=('d1', 'd2'), listing=None):
     return extras
 
 
-def config(root, host=HOST):
+def config(root, hosts=HOSTS):
     """wrangler 的配置。没有 main：只放文件"""
     return {'name': NAME, 'compatibility_date': '2026-08-01', 'workers_dev': False, 'preview_urls': False,
             'assets': {'directory': root, 'html_handling': 'none', 'not_found_handling': 'none'},
-            'routes': [{'pattern': host, 'custom_domain': True}]}
+            'routes': [{'pattern': h, 'custom_domain': True} for h in hosts]}
 
 
 def deploy(work, quiet):
@@ -359,7 +362,7 @@ def main():
     try:
         session = requests.Session()
         session.mount('https://', requests.adapters.HTTPAdapter(pool_maxsize=16))
-        public, root = f'https://{HOST}', os.path.join(os.path.abspath(work), 'files')
+        sites, root = [f'https://{h}' for h in HOSTS], os.path.join(os.path.abspath(work), 'files')
         live, listed = {}, None
         step('list')
         with open(a.list, encoding='utf-8') as f:
@@ -372,8 +375,10 @@ def main():
             step('name')
             check_name(session, token)
             step('host')
-            live = online(session, public, dirs, resolves(HOST))
-            listed = get(session, f'{public}/regions.json') if live else None
+            live = online(session, sites[0], dirs, resolves(HOSTS[0]))
+            for h, site in zip(HOSTS[1:], sites[1:]):
+                online(session, site, dirs, resolves(h))         # 新加的地址：没人用，或者已经是我们的
+            listed = get(session, f'{sites[0]}/regions.json') if live else None
         step('list')
         listing = seal(raw_list, listed)
         done = {}
@@ -397,15 +402,17 @@ def main():
             if not check_name(session, token):
                 raise Stop('部署后账号里找不到它')
             step('wait')
-            wait_online(session, public)
-            for r, raw in done.items():
-                step(f'verify {r}')
-                verify(session, public, r, raw, a.samples, log)
-            for key, data in extras.items():
-                step('verify extras')
-                verify_extra(session, public, key, data)
-            step('probe')
-            print('probe', *probe(session, public))
+            for site in sites:
+                wait_online(session, site)
+            for i, site in enumerate(sites):
+                for r, raw in done.items():
+                    step(f'verify {r} {i}')
+                    verify(session, site, r, raw, a.samples, log)
+                for key, data in extras.items():
+                    step(f'verify extras {i}')
+                    verify_extra(session, site, key, data)
+                step(f'probe {i}')
+                print('probe', *probe(session, site))
             before = None
     except Exception as e:
         # 公开日志只印停在哪一步，原因在本地跑时才印
