@@ -265,33 +265,29 @@ jobs:
     - name: '4'
       run: . ci/old-ios-4.sh
     - name: '5'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
-      timeout-minutes: 40
-      run: . ci/old-ios-5.sh
-    - name: '6'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.shot_only }}
-      timeout-minutes: 95
-      env:
-        PERF_TESTS: ${{ inputs.perf_tests }}
-      run: . ci/old-ios-6.sh
-    - name: '7'
-      if: ${{ !cancelled() && env.UDID != '' && !inputs.perf_tests }}
+      if: ${{ !cancelled() && env.UDID != '' }}
       timeout-minutes: 60
       env:
         SIM_UDID: ${{ env.UDID }}
         SHOT_SET: legacy
         SHOT_ONLY: ${{ inputs.shot_only }}
-        SHOT_WAIT: ${{ inputs.mac == 'macos-26-intel' && '25' || '0' }}
+        SHOT_WAIT: ${{ inputs.mac == 'macos-26-intel' && '8' || '0' }}
         SHOT_LANG: ${{ inputs.screenshot_lang || 'zh-Hans' }}
-      run: . ci/old-ios-7.sh
-    - name: '8'
+      run: . ci/old-ios-5.sh
+    - name: '6'
+      if: ${{ !cancelled() && env.UDID != '' && (!inputs.shot_only || inputs.perf_tests) }}
+      timeout-minutes: 95
+      env:
+        PERF_TESTS: ${{ inputs.perf_tests }}
+      run: . ci/old-ios-6.sh
+    - name: '7'
       if: ${{ always() }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
         E2: ${{ matrix.ios }}
         E3: ${{ github.run_id }}
-      run: . ci/old-ios-8.sh
+      run: . ci/old-ios-7.sh
     - name: Log
       if: always()
       shell: bash
