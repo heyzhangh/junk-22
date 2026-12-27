@@ -99,23 +99,20 @@ jobs:
     - name: '3'
       run: . ci/release-3.sh
     - name: '4'
-      if: ${{ inputs.kind == 'hao' }}
       run: . ci/release-4.sh
     - name: '5'
+      if: ${{ inputs.kind != 'hao' }}
       run: . ci/release-5.sh
     - name: '6'
-      if: ${{ inputs.kind != 'hao' }}
-      run: . ci/release-6.sh
-    - name: '7'
       env:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ github.run_number }}
+      run: . ci/release-6.sh
+    - name: '7'
       run: . ci/release-7.sh
-    - name: '8'
-      run: . ci/release-8.sh
       env:
         E1: ${{ github.run_number }}
-    - name: '9'
+    - name: '8'
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -123,15 +120,15 @@ jobs:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ inputs.upload }}
         E2: ${{ github.run_number }}
-      run: . ci/release-9.sh
-    - name: '10'
+      run: . ci/release-8.sh
+    - name: '9'
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
-      run: . ci/release-10.sh
-    - name: '11'
+      run: . ci/release-9.sh
+    - name: '10'
       if: always()
-      run: . ci/release-11.sh
+      run: . ci/release-10.sh
     - name: Log
       if: always()
       shell: bash
