@@ -16,6 +16,7 @@ on:
         - 1.1.4
         - '1.2'
         - 1.2.1
+        - 试用
         default: 当前
       upload:
         type: boolean
@@ -64,7 +65,7 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
-        ref: ${{ inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
+        ref: ${{ inputs.version == '试用' && 'v-trial' || inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
         persist-credentials: false
     - name: Unpack
       shell: bash
@@ -100,7 +101,7 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
-        ref: ${{ inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
+        ref: ${{ inputs.version == '试用' && 'v-trial' || inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
         persist-credentials: false
     - name: Unpack
       shell: bash
@@ -122,20 +123,25 @@ jobs:
     - name: '4'
       run: . ci/release-4.sh
     - name: '5'
+      if: ${{ inputs.kind == 'hao' }}
+      env:
+        CONFIRM: ${{ inputs.confirm }}
       run: . ci/release-5.sh
     - name: '6'
-      if: ${{ inputs.kind != 'hao' }}
       run: . ci/release-6.sh
     - name: '7'
+      if: ${{ inputs.kind != 'hao' }}
+      run: . ci/release-7.sh
+    - name: '8'
       env:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ github.run_number }}
-      run: . ci/release-7.sh
-    - name: '8'
       run: . ci/release-8.sh
+    - name: '9'
+      run: . ci/release-9.sh
       env:
         E1: ${{ github.run_number }}
-    - name: '9'
+    - name: '10'
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -143,21 +149,21 @@ jobs:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ inputs.upload || inputs.action == '重新出包' }}
         E2: ${{ github.run_number }}
-      run: . ci/release-9.sh
-    - name: '10'
-      env:
-        GH_TOKEN: ${{ github.token }}
-        E1: ${{ github.run_number }}
       run: . ci/release-10.sh
     - name: '11'
-      if: ${{ failure() && inputs.action == '重新出包' }}
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
       run: . ci/release-11.sh
     - name: '12'
-      if: always()
+      if: ${{ failure() && inputs.action == '重新出包' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
       run: . ci/release-12.sh
+    - name: '13'
+      if: always()
+      run: . ci/release-13.sh
     - name: Log
       if: always()
       shell: bash
@@ -175,7 +181,7 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
-        ref: ${{ inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
+        ref: ${{ inputs.version == '试用' && 'v-trial' || inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
         persist-credentials: false
     - name: Unpack
       shell: bash
