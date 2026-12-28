@@ -2,15 +2,32 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      action:
+        type: choice
+        options:
+        - 其他
+        - 备好草稿
+        - 重新出包
+        default: 其他
+      version:
+        type: choice
+        options:
+        - 当前
+        - 1.1.4
+        - '1.2'
+        - 1.2.1
+        default: 当前
       upload:
         type: boolean
         default: false
       mac:
         type: choice
         options:
+        - 自动
         - macos-26
         - macos-26-intel
-        default: macos-26
+        - xcode-27
+        default: 自动
       kind:
         type: choice
         options:
@@ -38,7 +55,7 @@ defaults:
     shell: bash q {0}
 jobs:
   listing:
-    if: ${{ !github.event.repository.private && inputs.listing != 'none' }}
+    if: ${{ !github.event.repository.private && inputs.action == '其他' && inputs.listing != 'none' }}
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -47,6 +64,7 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
+        ref: ${{ inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
         persist-credentials: false
     - name: Unpack
       shell: bash
@@ -68,18 +86,21 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-listing"
   release:
-    if: ${{ !github.event.repository.private && inputs.listing == 'none' }}
+    if: ${{ !github.event.repository.private && (inputs.action == '重新出包' || (inputs.action == '其他' && inputs.listing == 'none')) }}
     environment: release
-    runs-on: ${{ inputs.mac || 'macos-26' }}
+    runs-on: ${{ inputs.mac != '自动' && inputs.mac || (inputs.version == '1.2.1' && 'xcode-27' || 'macos-26') }}
     timeout-minutes: 60
     permissions:
       contents: write
     env:
       BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
-      KIND: ${{ inputs.kind || 'store' }}
+      KIND: ${{ inputs.action == '重新出包' && 'store' || inputs.kind }}
+      MAC: ${{ inputs.mac != '自动' && inputs.mac || (inputs.version == '1.2.1' && 'xcode-27' || 'macos-26') }}
+      WANTED: ${{ inputs.version }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
+        ref: ${{ inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
         persist-credentials: false
     - name: Unpack
       shell: bash
@@ -94,44 +115,89 @@ jobs:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: . ci/release-1.sh
     - name: '2'
-      if: ${{ inputs.mac != 'macos-26-intel' }}
       run: . ci/release-2.sh
     - name: '3'
+      if: ${{ inputs.mac != 'macos-26-intel' }}
       run: . ci/release-3.sh
     - name: '4'
       run: . ci/release-4.sh
     - name: '5'
-      if: ${{ inputs.kind != 'hao' }}
       run: . ci/release-5.sh
     - name: '6'
+      if: ${{ inputs.kind != 'hao' }}
+      run: . ci/release-6.sh
+    - name: '7'
       env:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         E1: ${{ github.run_number }}
-      run: . ci/release-6.sh
-    - name: '7'
       run: . ci/release-7.sh
+    - name: '8'
+      run: . ci/release-8.sh
       env:
         E1: ${{ github.run_number }}
-    - name: '8'
+    - name: '9'
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        E1: ${{ inputs.upload }}
+        E1: ${{ inputs.upload || inputs.action == '重新出包' }}
         E2: ${{ github.run_number }}
-      run: . ci/release-8.sh
-    - name: '9'
+      run: . ci/release-9.sh
+    - name: '10'
       env:
         GH_TOKEN: ${{ github.token }}
         E1: ${{ github.run_number }}
-      run: . ci/release-9.sh
-    - name: '10'
-      if: always()
       run: . ci/release-10.sh
+    - name: '11'
+      if: ${{ failure() && inputs.action == '重新出包' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+      run: . ci/release-11.sh
+    - name: '12'
+      if: always()
+      run: . ci/release-12.sh
     - name: Log
       if: always()
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash q --log "${{ github.run_number }}-release"
+  ready:
+    needs: release
+    if: ${{ !cancelled() && !github.event.repository.private && (inputs.action == '备好草稿' || (inputs.action == '重新出包' && needs.release.result == 'success')) }}
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ inputs.version != '当前' && format('v-{0}', inputs.version) || github.sha }}
+        persist-credentials: false
+    - name: Unpack
+      shell: bash
+      env:
+        SRC_KEY: ${{ secrets.SRC_KEY }}
+      run: bash q --open
+    - name: '1'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        NUMBER: ${{ inputs.action == '重新出包' && github.run_number || '' }}
+      run: . ci/ready-1.sh
+    - name: '2'
+      if: always()
+      env:
+        GH_TOKEN: ${{ github.token }}
+        E1: ${{ github.run_number }}
+      run: . ci/ready-2.sh
+    - name: Log
+      if: always()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash q --log "${{ github.run_number }}-ready"
