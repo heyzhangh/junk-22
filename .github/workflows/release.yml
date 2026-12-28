@@ -8,9 +8,10 @@ on:
       mac:
         type: choice
         options:
+        - xcode-27
         - macos-26
         - macos-26-intel
-        default: macos-26
+        default: xcode-27
       kind:
         type: choice
         options:
@@ -70,13 +71,14 @@ jobs:
   release:
     if: ${{ !github.event.repository.private && inputs.listing == 'none' }}
     environment: release
-    runs-on: ${{ inputs.mac || 'macos-26' }}
+    runs-on: ${{ inputs.mac || 'xcode-27' }}
     timeout-minutes: 60
     permissions:
       contents: write
     env:
       BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
       KIND: ${{ inputs.kind || 'store' }}
+      MAC: ${{ inputs.mac || 'xcode-27' }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -94,12 +96,12 @@ jobs:
         TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: . ci/release-1.sh
     - name: '2'
-      if: ${{ inputs.mac != 'macos-26-intel' }}
+      if: ${{ (inputs.mac || 'xcode-27') == 'xcode-27' }}
       run: . ci/release-2.sh
     - name: '3'
+      if: ${{ inputs.mac != 'macos-26-intel' }}
       run: . ci/release-3.sh
     - name: '4'
-      if: ${{ inputs.kind == 'hao' }}
       run: . ci/release-4.sh
     - name: '5'
       run: . ci/release-5.sh
