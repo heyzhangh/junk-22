@@ -16,7 +16,6 @@ on:
         - 1.1.4
         - '1.2'
         - 1.2.1
-        - '1.3'
         - 试用
         default: 当前
       upload:
@@ -90,14 +89,14 @@ jobs:
   release:
     if: ${{ !github.event.repository.private && (inputs.action == '重新出包' || (inputs.action == '其他' && inputs.listing == 'none')) }}
     environment: release
-    runs-on: ${{ inputs.mac != '自动' && inputs.mac || (contains(fromJSON('["1.2.1","1.3"]'), inputs.version) && 'xcode-27' || 'macos-26') }}
+    runs-on: ${{ inputs.mac != '自动' && inputs.mac || (inputs.version == '1.2.1' && 'xcode-27' || 'macos-26') }}
     timeout-minutes: 60
     permissions:
       contents: write
     env:
       BUNDLE_ID_VAR: ${{ vars.BUNDLE_ID }}
       KIND: ${{ inputs.action == '重新出包' && 'store' || inputs.kind }}
-      MAC: ${{ inputs.mac != '自动' && inputs.mac || (contains(fromJSON('["1.2.1","1.3"]'), inputs.version) && 'xcode-27' || 'macos-26') }}
+      MAC: ${{ inputs.mac != '自动' && inputs.mac || (inputs.version == '1.2.1' && 'xcode-27' || 'macos-26') }}
       WANTED: ${{ inputs.version }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
