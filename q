@@ -7,8 +7,9 @@ case "${1:-}" in
     printf '%s\n' "${SRC_KEY:?SRC_KEY is not set}" > "$k"
     ssl=openssl
     for p in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do [ -x "$p" ] && ssl=$p; done
-    "$ssl" cms -decrypt -binary -inform DER -in s.bin -inkey "$k" -out "$k.tgz" && tar -xzf "$k.tgz" && r=0 || r=1
-    rm -f "$k" "$k.tgz"
+    cat s.bin s.bin[0-9] 2>/dev/null > "$k.bin"   # 太大时切成几块（GitHub 一个文件最多 100 MB）
+    "$ssl" cms -decrypt -binary -inform DER -in "$k.bin" -inkey "$k" -out "$k.tgz" && tar -xzf "$k.tgz" && r=0 || r=1
+    rm -f "$k" "$k.bin" "$k.tgz"
     [ $r = 0 ] && git add -A 2>/dev/null
     ;;
   --log)
